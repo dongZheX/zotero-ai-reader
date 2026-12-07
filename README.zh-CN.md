@@ -10,6 +10,7 @@
   <img alt="version" src="https://img.shields.io/badge/version-0.10.1-3b7ddd?style=flat-square"/>
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7 · 8 · 10 · 11-cc2936?style=flat-square&logo=zotero&logoColor=white"/>
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square"/>
+  <a href="https://linux.do/t/topic/3318107"><img alt="在 linux.do 讨论" src="https://img.shields.io/badge/linux.do-讨论交流-ffb003?style=flat-square"/></a>
 </p>
 
 <a href="README.md">English</a> · <b>中文</b> · <a href="https://github.com/dongZheX/obsidian-ai-reader">Obsidian 版本</a>
@@ -142,6 +143,11 @@ node scripts/zdev.mjs -f snippet.js              # 或从文件读
 | `artifact-design` skill | SVG 规则里「避免 AI 设计套路」 |
 | [bytedance/deer-flow](https://github.com/bytedance/deer-flow) | 同行评审、领域综述技能 |
 | [S. Keshav《How to Read a Paper》](https://web.stanford.edu/class/ee384m/Handouts/HowtoReadPaper.pdf) | 三遍速读技能 |
+
+## 交流
+
+- 💬 **linux.do** 讨论帖：https://linux.do/t/topic/3318107
+- 🐛 Bug / 想法：[GitHub Issues](https://github.com/dongZheX/zotero-ai-reader/issues)
 
 ## 许可
 
