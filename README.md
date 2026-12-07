@@ -10,7 +10,6 @@
   <img alt="version" src="https://img.shields.io/badge/version-0.10.1-3b7ddd?style=flat-square"/>
   <img alt="zotero" src="https://img.shields.io/badge/Zotero-7 · 8 · 10 · 11-cc2936?style=flat-square&logo=zotero&logoColor=white"/>
   <img alt="license" src="https://img.shields.io/badge/license-Apache--2.0-green?style=flat-square"/>
-  <a href="https://linux.do/t/topic/3318107"><img alt="discuss on linux.do" src="https://img.shields.io/badge/linux.do-Discuss-ffb003?style=flat-square"/></a>
 </p>
 
 <b>English</b> · <a href="README.zh-CN.md">中文</a> · <a href="https://github.com/dongZheX/obsidian-ai-reader">Obsidian version</a>
@@ -132,6 +131,8 @@ Code runs as an async body with `this` === the `AIReader` object (full access to
 
 ## Acknowledgements
 
+Thanks to the [LINUX DO](https://linux.do) community for their support and feedback.
+
 | Project | Borrowed |
 |---|---|
 | [Moonlight](https://www.themoonlight.io/zh) | Integrated reading-assistant model |
@@ -143,11 +144,6 @@ Code runs as an async body with `this` === the `AIReader` object (full access to
 | `artifact-design` skill | "Avoid AI-generated design" for the SVG rules |
 | [bytedance/deer-flow](https://github.com/bytedance/deer-flow) | Peer-review and survey reading skills |
 | [S. Keshav, *How to Read a Paper*](https://web.stanford.edu/class/ee384m/Handouts/HowtoReadPaper.pdf) | Three-pass reading skill |
-
-## Community
-
-- 💬 Discuss on **linux.do**: https://linux.do/t/topic/3318107
-- 🐛 Bugs / ideas: [GitHub Issues](https://github.com/dongZheX/zotero-ai-reader/issues)
 
 ## License
 
