@@ -82,6 +82,23 @@
     </hbox>
 
     <hbox align="center">
+      <label class="aireader-pref-label" control="aireader-websearchprovider">联网搜索来源 Web search provider</label>
+      <menulist id="aireader-websearchprovider" native="true" preference="extensions.zotero.aireader.webSearchProvider">
+        <menupopup>
+          <menuitem label="Serper (Google)" value="serper"/>
+          <menuitem label="Keenable" value="keenable"/>
+        </menupopup>
+      </menulist>
+    </hbox>
+
+    <hbox align="center">
+      <label class="aireader-pref-label" control="aireader-keenablekey">Keenable API Key（可选 optional）</label>
+      <html:input id="aireader-keenablekey" type="password" style="flex:1;"
+                  preference="extensions.zotero.aireader.keenableKey"
+                  placeholder="keenable.ai — only used when the provider is Keenable; blank = keyless"/>
+    </hbox>
+
+    <hbox align="center">
       <checkbox id="aireader-syncchats" native="true"
                 preference="extensions.zotero.aireader.syncChats"
                 label="同步对话记录 Sync chats（额外写入一条会随 Zotero 同步的笔记，多机恢复）"/>

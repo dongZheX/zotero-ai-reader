@@ -38,10 +38,10 @@ Object.assign(AIReader, {
         { name: "view_figure", description: "查看某张图/表的视觉内容：渲染该区域并用多模态模型识读，返回图的文字描述。id 来自 list_figures。", parameters: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] } },
       );
     }
-    // Web search needs a Serper key; only offer it when one is configured so the
-    // model doesn't waste turns calling a tool it can't use.
-    if ((this.getPref("serperKey") || "").trim()) {
-      T.push({ name: "web_search", description: "联网搜索（Google via Serper）。当论文之外的背景、最新进展、术语定义、相关工作需要外部信息时使用。返回标题、链接、摘要。", parameters: { type: "object", properties: { query: { type: "string", description: "搜索关键词" }, num: { type: "integer", description: "返回条数，默认 6，最多 10" } }, required: ["query"] } });
+    // Web search needs a usable backend (a Serper key by default); only offer it when
+    // one is configured so the model doesn't waste turns calling a tool it can't use.
+    if (this._webSearchReady()) {
+      T.push({ name: "web_search", description: "联网搜索（" + this._webSearchLabel() + "）。当论文之外的背景、最新进展、术语定义、相关工作需要外部信息时使用。返回标题、链接、摘要。", parameters: { type: "object", properties: { query: { type: "string", description: "搜索关键词" }, num: { type: "integer", description: "返回条数，默认 6，最多 10" } }, required: ["query"] } });
     }
     T.push({ name: "web_fetch", description: "抓取某个网页 URL 并返回其正文文本（已去除导航/脚本）。常配合 web_search 使用：先搜索拿到链接，再抓取需要细读的页面。", parameters: { type: "object", properties: { url: { type: "string", description: "http(s) 网址" } }, required: ["url"] } });
     // Scholarly discovery (free APIs, no key needed): look up a paper, trace its
@@ -371,8 +371,42 @@ Object.assign(AIReader, {
 
   _urlHost(u) { try { return new URL(u).host; } catch (e) { return (u || "").slice(0, 40); } },
 
-  // Google search via Serper (serper.dev). Needs the serperKey pref.
+  // web_search backend. Serper unless the user picked "keenable" in settings;
+  // a Keenable key alone never switches it.
+  _webSearchProvider() {
+    return String(this.getPref("webSearchProvider") || "").trim().toLowerCase() === "keenable" ? "keenable" : "serper";
+  },
+  // Keenable works without a key (keyless endpoint, rate-limited per IP), so
+  // picking it is enough; Serper needs its key.
+  _webSearchReady() {
+    if (this._webSearchProvider() === "keenable") return true;
+    return !!(this.getPref("serperKey") || "").trim();
+  },
+  _webSearchLabel() { return this._webSearchProvider() === "keenable" ? "Keenable" : "Google via Serper"; },
+
+  // Keenable search (docs.keenable.ai). keenableKey → POST /v1/search; empty →
+  // POST /v1/search/public, which needs an X-Keenable-Title app name.
+  async _webSearchKeenable(query, n, abortSignal) {
+    const key = (this.getPref("keenableKey") || "").trim();
+    const headers = { "Content-Type": "application/json" };
+    if (key) headers["X-API-Key"] = key; else headers["X-Keenable-Title"] = "Zotero AI Reader";
+    const url = "https://api.keenable.ai/v1/search" + (key ? "" : "/public");
+    const resp = await this._fetchLLM(url,
+      { method: "POST", headers, body: JSON.stringify({ query, max_results: n, snippet_max_length: 500 }) },
+      { timeoutMs: 20000, retries: 1, abortSignal });
+    const raw = await resp.text();
+    if (!resp.ok) throw new Error("Keenable " + resp.status + "：" + raw.slice(0, 200));
+    const data = this._parseOrThrow(raw);
+    const out = [];
+    for (const r of (data.results || [])) { out.push({ title: r.title || "", link: r.url || "", snippet: r.snippet || "" }); if (out.length >= n) break; }
+    return out;
+  },
+
+  // Google search via Serper (serper.dev) by default; Keenable when selected.
   async webSearch(query, num, abortSignal) {
+    if (this._webSearchProvider() === "keenable") {
+      return this._webSearchKeenable(query, Math.max(1, Math.min(10, parseInt(num, 10) || 6)), abortSignal);
+    }
     const key = (this.getPref("serperKey") || "").trim();
     if (!key) throw new Error("未配置 Serper API Key（设置 → AI Reader）。");
     const n = Math.max(1, Math.min(10, parseInt(num, 10) || 6));
