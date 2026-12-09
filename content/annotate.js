@@ -149,13 +149,20 @@ Object.assign(AIReader, {
         if (run.keys.length >= MAX_ANN) { this._renderToolBlock(state, logWrap, { label: "提示", outcome: "已达标注上限" }); break; }
         this.setStatus(state, "阅读中… 第 " + (turn + 1) + " 步", "busy");
         let data;
+        const ab = this._abortGuard(() => state.cancel);
         try {
-          const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) });
+          const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) }, { abortSignal: ab.signal });
+          if (state.cancel) break;
           const raw = await resp.text();
+          if (state.cancel) break;
           if (!resp.ok) throw this._fail(resp, raw);
           data = this._parseOrThrow(raw);
           if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-        } catch (e) { this.log("agent turn error: " + e); this._renderToolBlock(state, logWrap, { label: "请求失败", outcome: String(e.message || e).slice(0, 80) }); break; }
+        } catch (e) {
+          if (state.cancel) break;
+          this.log("agent turn error: " + e); this._renderToolBlock(state, logWrap, { label: "请求失败", outcome: String(e.message || e).slice(0, 80) }); break;
+        } finally { ab.dispose(); }
+        if (state.cancel) break;
         const parsed = this._parseToolCalls(fmt, data);
         if (!parsed.calls.length) {
           if (!nudged && run.keys.length === 0) { nudged = true; this._pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：先 list_sections，再 read_section，然后 highlight 关键句，最后 finish。" }); continue; }
@@ -182,7 +189,7 @@ Object.assign(AIReader, {
       this._renderAgentSummary(state, bubble, tally, run.keys.length, state.cancel);
       this.setStatus(state, state.cancel ? "已停止。" : ("完成，已标注 " + run.keys.length + " 处。"), state.cancel ? "muted" : "ok");
       // Persist a record (the highlights themselves live durably in the PDF).
-      if (!state.cancel && run.keys.length) this._persistArtifact(state, "✨ 已通读并标注 " + run.keys.length + " 处（标注已写入 PDF）", null);
+      if (!state.cancel && run.keys.length) await this._persistArtifact(state, "✨ 已通读并标注 " + run.keys.length + " 处（标注已写入 PDF）", null);
     } catch (e) {
       headline.textContent = "出错：" + (e.message || e);
     } finally {

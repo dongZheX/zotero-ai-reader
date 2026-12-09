@@ -44,7 +44,10 @@ Object.assign(AIReader, {
   // Factory → Strategy (+ Null Object for position-less kinds). Cached per key.
   _docReader(att) {
     const key = att && att.key;
-    if (key && this._docReaderCache.has(key)) return this._docReaderCache.get(key);
+    if (key) {
+      const hit = this._lruGet(this._docReaderCache, key);
+      if (hit) return hit;
+    }
     const kind = this._docKind(att);
     const caps = Object.freeze(this._DOC_CAPS[kind] || this._DOC_CAPS.text);
     const self = this;
@@ -61,7 +64,7 @@ Object.assign(AIReader, {
           annotate: async () => { throw new Error("此文档类型（" + caps.label + "）没有页面坐标，无法在原文上做区域标注"); },
           figuresIn: () => [],
         };
-    if (key) this._docReaderCache.set(key, reader);
+    if (key) this._lruSet(this._docReaderCache, key, reader, 100);
     return reader;
   },
 

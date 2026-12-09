@@ -358,7 +358,7 @@ Object.assign(AIReader, {
     });
     // Persist the one-pager into history so it survives a restart (it's a
     // readable Markdown summary, re-rendered on reload).
-    if (spec.id === "onepager" && text) this._persistArtifact(state, text, null);
+    if (spec.id === "onepager" && text) await this._persistArtifact(state, text, null);
   },
   async _finishShareArticle(state, bubble, msg, outline, sectionHtmls, engine) {
     this.setStatus(state, "正在嵌入图表…", "busy");
@@ -419,7 +419,7 @@ Object.assign(AIReader, {
     let artifact = null;
     try { const att = await this._attachHtml(state, title + " · " + label, html); if (att && att.key) artifact = { kind: "attachment", key: att.key, path: path, label: "在浏览器打开" }; } catch (e) { this.log("attach share: " + e); }
     if (!artifact && path) artifact = { kind: "file", path: path, label: "在浏览器打开" };
-    this._persistArtifact(state, persistText, artifact);
+    await this._persistArtifact(state, persistText, artifact);
   },
 
   // ---------------------------------------------- 全文双语翻译（translate）
@@ -610,7 +610,7 @@ Object.assign(AIReader, {
       copy.addEventListener("click", () => { try { Zotero.Utilities.Internal.copyTextToClipboard(md); copy.textContent = "已复制"; setTimeout(() => (copy.textContent = "复制文本"), 1200); } catch (e) {} });
       // Durable record: survives restart; attachment ref syncs across machines.
       const tArtifact = (att && att.key) ? { kind: "attachment", key: att.key, label: "打开双语对照" } : null;
-      this._persistArtifact(state, "🌐 已生成全文双语翻译（" + units.length + " 段）", tArtifact);
+      await this._persistArtifact(state, "🌐 已生成全文双语翻译（" + units.length + " 段）", tArtifact);
       this.setStatus(state, "", "");
     } catch (e) {
       bubble.textContent = state.cancel ? "（已停止）" : this._friendlyError(e);

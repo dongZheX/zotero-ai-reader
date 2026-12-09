@@ -11,16 +11,87 @@ Object.assign(AIReader, {
     const t = parseFloat(raw);
     return isNaN(t) ? null : t;
   },
+  // Merge adjacent same-role messages for Anthropic (/messages requires strict
+  // user/assistant alternation). Strips stale cache_control (4-breakpoint cap),
+  // drops empty/whitespace-only text blocks, drops orphan tool_result without
+  // a preceding matching tool_use, keeps thinking blocks at index 0 on assistant
+  // turns, guarantees the first message is "user", and orders tool_result first.
+  _mergeAnthropicMsgs(msgs) {
+    const isEmptyText = (b) => b && b.type === "text" && (!b.text || !String(b.text).trim());
+    const stripCC = (b) => {
+      if (!b || typeof b !== "object") return b;
+      const c = { ...b };
+      delete c.cache_control;
+      if (Array.isArray(c.content)) {
+        c.content = c.content.map(stripCC).filter((x) => x && !isEmptyText(x));
+      }
+      return c;
+    };
+    const toBlocks = (c) => {
+      if (Array.isArray(c)) return c.map(stripCC).filter((b) => b && !isEmptyText(b));
+      return typeof c === "string" && c.trim() ? [{ type: "text", text: c }] : [];
+    };
+    const orderUserBlocks = (arr) => {
+      const tr = arr.filter((b) => b.type === "tool_result");
+      const rest = arr.filter((b) => b.type !== "tool_result");
+      return tr.length ? tr.concat(rest) : arr;
+    };
+    const merged = [];
+    for (const m of msgs) {
+      if (!m || !m.role) continue;
+      let blocks = toBlocks(m.content);
+      if (!blocks.length) continue;
+      const prev = merged[merged.length - 1];
+      if (m.role === "user") {
+        // Only keep tool_result blocks that match a tool_use in the immediately
+        // preceding assistant turn (or earlier part of a merged user turn).
+        const prevAssistant = (prev && prev.role === "assistant") ? prev
+          : (prev && prev.role === "user" && merged.length >= 2 && merged[merged.length - 2].role === "assistant" ? merged[merged.length - 2] : null);
+        const validIds = new Set(
+          (prevAssistant ? toBlocks(prevAssistant.content) : [])
+            .filter((b) => b.type === "tool_use" && b.id)
+            .map((b) => b.id)
+        );
+        blocks = blocks.filter((b) => b.type !== "tool_result" || validIds.has(b.tool_use_id));
+        if (!blocks.length) continue;
+      }
+      if (prev && prev.role === m.role) {
+        const prevBlocks = toBlocks(prev.content);
+        if (m.role === "assistant") {
+          // Anthropic requires thinking/redacted_thinking to lead an assistant turn;
+          // never append thinking blocks after non-thinking blocks.
+          const safeNext = blocks.filter((b) => b.type !== "thinking" && b.type !== "redacted_thinking");
+          if (!safeNext.length) continue;
+          merged[merged.length - 1] = { role: prev.role, content: prevBlocks.concat(safeNext) };
+        } else {
+          merged[merged.length - 1] = { role: prev.role, content: orderUserBlocks(prevBlocks.concat(blocks)) };
+        }
+      } else {
+        if (!merged.length && m.role !== "user") continue; // first message must be user
+        const ordered = (m.role === "user" && Array.isArray(m.content)) ? orderUserBlocks(blocks) : (Array.isArray(m.content) ? blocks : m.content);
+        merged.push({ role: m.role, content: ordered });
+      }
+    }
+    return merged;
+  },
   _anthropicCacheMsgs(msgs) {
-    if (!msgs.length) return msgs;
-    const out = msgs.slice();
+    const norm = this._mergeAnthropicMsgs(msgs);
+    if (!norm.length) return norm;
+    const out = norm.slice();
     const last = out[out.length - 1];
     const CC = { type: "ephemeral" };
+    // Never attach cache_control to thinking/redacted_thinking or blank text blocks.
+    const canCache = (b) => b && b.type !== "thinking" && b.type !== "redacted_thinking" && !(b.type === "text" && (!b.text || !String(b.text).trim()));
     if (Array.isArray(last.content) && last.content.length) {
       const blocks = last.content.map((b) => ({ ...b }));
-      blocks[blocks.length - 1] = { ...blocks[blocks.length - 1], cache_control: CC };
+      for (let i = blocks.length - 1; i >= 0; i--) {
+        if (canCache(blocks[i])) {
+          blocks[i] = { ...blocks[i], cache_control: CC };
+          break;
+        }
+      }
       out[out.length - 1] = { ...last, content: blocks };
-    } else if (typeof last.content === "string") {
+    } else if (typeof last.content === "string" && last.content.trim()) {
       out[out.length - 1] = { ...last, content: [{ type: "text", text: last.content, cache_control: CC }] };
     }
     return out;
@@ -99,6 +170,97 @@ Object.assign(AIReader, {
     const keys = Object.keys(racc);
     return keys.length ? keys.sort((a, b) => a - b).map((k) => racc[k]).filter(Boolean) : [];
   },
+  // Read an SSE stream to completion: supports \r\n / \r / \n line endings,
+  // multi-line `data:` events (flushed on blank lines and EOF) as well as
+  // single-line JSON `data:` frames without blank lines, ignores `data: null`
+  // keepalives, catches Responses API error events, cancels the underlying
+  // reader on error, and flushes TextDecoder + trailing lines without `\n`.
+  async _consumeSSE(resp, onEvent, shouldStop) {
+    if (!resp || !resp.body || typeof resp.body.getReader !== "function") {
+      throw new Error("响应流为空（missing response body）。");
+    }
+    const reader = resp.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", pendingCR = false;
+    let dataLines = [];
+    const dispatchPayload = (payload) => {
+      const p = payload.trim();
+      if (!p || p === "[DONE]") return true;
+      let j;
+      try { j = JSON.parse(p); } catch (e) { return false; }
+      if (!j || typeof j !== "object") return true; // ignore `data: null` / primitive keepalives
+      if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
+      if (j.type === "response.failed") {
+        const e = j.response && j.response.error;
+        throw new Error((e && e.message) || JSON.stringify(e || j));
+      }
+      if (j.type === "error") {
+        throw new Error(j.message || JSON.stringify(j));
+      }
+      onEvent(j);
+      return true;
+    };
+    const flushEvent = () => {
+      if (!dataLines.length) return;
+      const joined = dataLines.join("\n");
+      dataLines = [];
+      dispatchPayload(joined);
+    };
+    const processLine = (rawLine) => {
+      if (!rawLine) { flushEvent(); return; }
+      if (rawLine.startsWith(":")) return; // SSE comment / keepalive
+      if (rawLine.startsWith("data:")) {
+        const v = rawLine.slice(5);
+        const piece = v.startsWith(" ") ? v.slice(1) : v;
+        // Fast path: if this single data: line is already a complete JSON object
+        // (or [DONE]), discard any stale non-JSON keepalive prefix (e.g. `data: ping`
+        // from gateways that omit blank lines) and dispatch immediately.
+        if (dispatchPayload(piece)) { dataLines = []; return; }
+        // If a new JSON object starts after a non-JSON keepalive (e.g. `data: ping`),
+        // drop the stale non-JSON prefix so multi-line JSON isn't poisoned.
+        if (dataLines.length && piece.trim().startsWith("{") && !/^[\[{]/.test(dataLines[0].trim())) dataLines = [];
+        dataLines.push(piece);
+      }
+    };
+    const appendNormalized = (chunkStr, isFinal) => {
+      let s = (pendingCR ? "\r" : "") + chunkStr;
+      pendingCR = false;
+      // Hold back a lone trailing \r so a split \r + \n across TCP chunks
+      // never turns into two newlines (a false blank event-boundary line).
+      if (!isFinal && s.endsWith("\r")) {
+        pendingCR = true;
+        s = s.slice(0, -1);
+      }
+      buf += s.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    };
+    let cleanExit = false;
+    try {
+      while (true) {
+        if (shouldStop && shouldStop()) { try { await reader.cancel(); } catch (e) {} cleanExit = true; break; }
+        const { done, value } = await reader.read();
+        if (shouldStop && shouldStop()) { try { await reader.cancel(); } catch (e) {} cleanExit = true; break; }
+        if (done) { cleanExit = true; break; }
+        appendNormalized(dec.decode(value, { stream: true }), false);
+        let nl;
+        while ((nl = buf.indexOf("\n")) >= 0) {
+          processLine(buf.slice(0, nl));
+          buf = buf.slice(nl + 1);
+        }
+      }
+      if (!(shouldStop && shouldStop())) {
+        appendNormalized(dec.decode(), true);
+        if (buf) {
+          for (const tail of buf.split("\n")) processLine(tail);
+        }
+        flushEvent();
+      }
+    } catch (err) {
+      if (!cleanExit) { try { await reader.cancel(); } catch (e) {} }
+      throw err;
+    } finally {
+      try { reader.releaseLock(); } catch (e) {}
+    }
+  },
   // Streamed turn that returns both the streamed text and any tool calls.
   async _streamAnswer(messages, tools, onDelta, shouldStop, meta) {
     meta = meta || {};
@@ -117,25 +279,13 @@ Object.assign(AIReader, {
         if (parsed.text) onDelta(parsed.text);
         return { text: parsed.text, calls: parsed.calls, reasoning: parsed.reasoning || [] };
       }
-      const reader = resp.body.getReader(); const dec = new TextDecoder();
-      let buf = "", text = ""; const tc = {}; const racc = {};
-      while (true) {
-        if (shouldStop && shouldStop()) { try { await reader.cancel(); } catch (e) {} break; }
-        const { done, value } = await reader.read(); if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
-          if (!line || !line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim(); if (payload === "[DONE]") continue;
-          let j; try { j = JSON.parse(payload); } catch (e) { continue; }
-          if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
-          this._captureUsage(meta, j);
-          const d = this._streamDelta(fmt, j); if (d) { text += d; onDelta(d); }
-          this._streamToolDelta(fmt, j, tc);
-          this._streamReasoningDelta(fmt, j, racc);
-        }
-      }
+      let text = ""; const tc = {}; const racc = {};
+      await this._consumeSSE(resp, (j) => {
+        this._captureUsage(meta, j);
+        const d = this._streamDelta(fmt, j); if (d) { text += d; onDelta(d); }
+        this._streamToolDelta(fmt, j, tc);
+        this._streamReasoningDelta(fmt, j, racc);
+      }, shouldStop);
       return { text, calls: this._finalizeToolCalls(tc), reasoning: this._finalizeReasoning(racc) };
     } finally { ab.dispose(); }
   },
@@ -193,31 +343,7 @@ Object.assign(AIReader, {
   _endpointFor(fmt) { const base = this._normBase(); if (!base) throw new Error("Base URL is not set."); if (fmt === "responses") return base + "/responses"; if (fmt === "anthropic") return base + "/messages"; return base + "/chat/completions"; },
   _headersFor(fmt) { const key = this.getPref("apiKey"); if (fmt === "anthropic") return { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" }; return { "Content-Type": "application/json", Authorization: "Bearer " + key }; },
   _bodyFor(fmt, messages, stream) {
-    const model = this.getPref("model");
-    const temp = this._temperature(); // null → omit (use model default)
-    // maxTokens: 0 (or unset) => do not cap (Anthropic requires the field, so use a generous fallback).
-    const mtRaw = parseInt(this.getPref("maxTokens"), 10);
-    const maxTok = isNaN(mtRaw) || mtRaw <= 0 ? 0 : mtRaw;
-    if (fmt === "responses") {
-      const body = { model, input: messages, stream: !!stream };
-      if (temp != null) body.temperature = temp;
-      if (maxTok) body.max_output_tokens = maxTok;
-      return JSON.stringify(body);
-    }
-    if (fmt === "anthropic") {
-      const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
-      const msgs = this._anthropicCacheMsgs(messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, content: m.content })));
-      // Anthropic requires max_tokens; when uncapped, request a large ceiling so answers aren't truncated.
-      const body = { model, messages: msgs, max_tokens: maxTok || 32000, stream: !!stream };
-      if (temp != null) body.temperature = temp;
-      if (system) body.system = [{ type: "text", text: system, cache_control: { type: "ephemeral" } }];
-      return JSON.stringify(body);
-    }
-    const body = { model, messages, stream: !!stream };
-    if (temp != null) body.temperature = temp;
-    if (maxTok) body.max_tokens = maxTok;
-    if (stream) body.stream_options = { include_usage: true }; // OpenAI usage in final chunk
-    return JSON.stringify(body);
+    return this._toolBody(fmt, messages, null, stream);
   },
 
   _captureUsage(meta, j) {
@@ -321,7 +447,8 @@ Object.assign(AIReader, {
         if ((resp.status === 429 || resp.status === 503 || resp.status === 529) && rateAttempt < rateRetries) {
           try { if (onExt && cfg.abortSignal) cfg.abortSignal.removeEventListener("abort", onExt); } catch (e2) {}
           try { if (resp.body && resp.body.cancel) resp.body.cancel(); } catch (e2) {}
-          const wait = this._retryAfterMs(resp) != null ? this._retryAfterMs(resp) : Math.min(1500 * Math.pow(2, rateAttempt), 20000) + Math.floor(Math.random() * 500);
+          const ra = this._retryAfterMs(resp);
+          const wait = ra != null ? ra : Math.min(1500 * Math.pow(2, rateAttempt), 20000) + Math.floor(Math.random() * 500);
           rateAttempt++;
           this.log("rate-limited (HTTP " + resp.status + "), retry " + rateAttempt + "/" + rateRetries + " in " + wait + "ms");
           if (cfg.onRetry) { try { cfg.onRetry(resp.status, wait, rateAttempt, rateRetries); } catch (e2) {} }
@@ -343,9 +470,9 @@ Object.assign(AIReader, {
     throw new Error("网络请求失败（已重试）：" + (lastErr && lastErr.message ? lastErr.message : lastErr));
   },
 
-  async callLLM(messages) {
+  async callLLM(messages, cfg) {
     const fmt = this._fmt();
-    const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._bodyFor(fmt, messages, false) });
+    const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._bodyFor(fmt, messages, false) }, cfg);
     const raw = await resp.text();
     if (!resp.ok) throw this._fail(resp, raw);
     const data = this._parseOrThrow(raw);
@@ -371,27 +498,12 @@ Object.assign(AIReader, {
         this._captureUsage(meta, data);
         const c = this._extractContent(fmt, data) || ""; if (c) onDelta(c); return c;
       }
-      const reader = resp.body.getReader();
-      const dec = new TextDecoder();
-      let buf = "", full = "";
-      while (true) {
-        if (shouldStop && shouldStop()) { try { await reader.cancel(); } catch (e) {} break; }
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += dec.decode(value, { stream: true });
-        let nl;
-        while ((nl = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
-          if (!line || !line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (payload === "[DONE]") continue;
-          let j; try { j = JSON.parse(payload); } catch (e) { continue; }
-          if (j.error) throw new Error(j.error.message || JSON.stringify(j.error));
-          this._captureUsage(meta, j);
-          const d = this._streamDelta(fmt, j);
-          if (d) { full += d; onDelta(d); }
-        }
-      }
+      let full = "";
+      await this._consumeSSE(resp, (j) => {
+        this._captureUsage(meta, j);
+        const d = this._streamDelta(fmt, j);
+        if (d) { full += d; onDelta(d); }
+      }, shouldStop);
       return full;
     } finally { ab.dispose(); }
   },

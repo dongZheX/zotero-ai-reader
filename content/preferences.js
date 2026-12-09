@@ -16,9 +16,18 @@
     return b;
   }
 
+  function autoFmt(model) {
+    const m = (model || "").toLowerCase();
+    if (/claude/.test(m)) return "anthropic";
+    if (/gpt-oss/.test(m)) return "chat";
+    if (/\bgpt\b|gpt-|^o[1-9]|\bo[1-9]-|openai|davinci/.test(m)) return "responses";
+    return "chat";
+  }
+
   function fmtNow() {
-    const f = (pget("apiFormat") || "chat");
-    return ["chat", "responses", "anthropic"].includes(f) ? f : "chat";
+    const f = (pget("apiFormat") || "auto").trim();
+    if (["chat", "responses", "anthropic"].includes(f)) return f;
+    return autoFmt(pget("model"));
   }
 
   function buildReq(fmt, base, model, key) {
@@ -35,17 +44,41 @@
       body: { model, messages: msgs, max_tokens: 16, stream: false } };
   }
 
+  let testing = false;
+  function setResult(result, color, text) {
+    try { result.style.color = color; result.textContent = text; } catch (e) {}
+  }
   async function runTest(result) {
-    result.textContent = "…";
-    result.style.color = "";
+    if (testing) return;
+    testing = true;
+    setResult(result, "", "…");
     try {
       const base = normBase(pget("baseURL"));
       if (!base) throw new Error("Base URL 为空");
       if (!pget("apiKey")) throw new Error("API Key 为空");
       const fmt = fmtNow();
       const req = buildReq(fmt, base, pget("model"), pget("apiKey"));
-      const resp = await fetch(req.url, { method: "POST", headers: req.headers, body: JSON.stringify(req.body) });
-      const raw = await resp.text();
+      const g = (typeof window !== "undefined") ? window : globalThis;
+      const AC = g.AbortController || (typeof AbortController === "function" ? AbortController : null);
+      const setT = g.setTimeout || (typeof setTimeout === "function" ? setTimeout : null);
+      const clrT = g.clearTimeout || (typeof clearTimeout === "function" ? clearTimeout : null);
+      const fetchFn = g.fetch || (typeof fetch === "function" ? fetch : null);
+      if (!fetchFn) throw new Error("fetch 不可用");
+      const ctrl = AC ? new AC() : null;
+      let timedOut = false;
+      const timer = (ctrl && setT) ? setT(() => { timedOut = true; try { ctrl.abort(); } catch (e) {} }, 20000) : null;
+      let resp, raw;
+      try {
+        const fetchOpts = { method: "POST", headers: req.headers, body: JSON.stringify(req.body) };
+        if (ctrl) fetchOpts.signal = ctrl.signal;
+        resp = await fetchFn(req.url, fetchOpts);
+        raw = await resp.text();
+      } catch (e) {
+        if (timedOut) throw new Error("连接超时（20s），请检查 Base URL、网络或代理。");
+        throw e;
+      } finally {
+        if (timer != null && clrT) { try { clrT(timer); } catch (e) {} }
+      }
       if (!resp.ok) {
         // Real server response, not a masked hint.
         throw new Error("HTTP " + resp.status + " " + resp.statusText + " @ " + req.url + "\n" + raw.slice(0, 600));
@@ -54,11 +87,11 @@
       try { data = JSON.parse(raw); }
       catch (e) { throw new Error("响应不是 JSON @ " + req.url + "\n实际返回：\n" + raw.slice(0, 600)); }
       if (data.error) throw new Error((data.error.message || JSON.stringify(data.error)));
-      result.style.color = "green";
-      result.textContent = "OK · " + (data.model || pget("model") || "连通") + " · " + fmt;
+      setResult(result, "green", "OK · " + (data.model || pget("model") || "连通") + " · " + fmt);
     } catch (e) {
-      result.style.color = "red";
-      result.textContent = String(e.message || e);
+      setResult(result, "red", String(e.message || e));
+    } finally {
+      testing = false;
     }
   }
 

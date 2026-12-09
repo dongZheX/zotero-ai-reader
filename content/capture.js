@@ -16,6 +16,30 @@ Object.assign(AIReader, {
     return { w: Math.max(1, Math.round(w * scale)), h: Math.max(1, Math.round(h * scale)), scale: scale };
   },
 
+  // Encode UTF-8 HTML into a base64 data: URL so large docs avoid 3x
+  // encodeURIComponent inflation while strictly preserving an opaque null
+  // origin (never file:// — untrusted LLM HTML must never read local files).
+  _htmlToDataURL(html) {
+    const s = String(html || "");
+    if (s.length <= 65536) return "data:text/html;charset=utf-8," + encodeURIComponent(s);
+    try {
+      const win = (typeof Zotero !== "undefined" && Zotero.getMainWindow) ? Zotero.getMainWindow() : null;
+      const TE = (typeof TextEncoder === "function") ? TextEncoder : (win && win.TextEncoder);
+      const btoaFn = (typeof btoa === "function") ? btoa : (win && win.btoa && win.btoa.bind(win));
+      if (TE && btoaFn) {
+        const bytes = new TE().encode(s);
+        let bin = "";
+        const CHUNK = 0x8000;
+        for (let i = 0; i < bytes.length; i += CHUNK) {
+          bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+        }
+        const b64 = btoaFn(bin);
+        if (b64) return "data:text/html;charset=utf-8;base64," + b64;
+      }
+    } catch (e) {}
+    return "data:text/html;charset=utf-8," + encodeURIComponent(s);
+  },
+
   // --- render a self-contained HTML string to a PNG data URI (offscreen) ---
   // opts: { width, height, maxEdge=1536, scale=1, settleMs=450 }
   async _renderHtmlToPng(html, opts) {
@@ -26,10 +50,10 @@ Object.assign(AIReader, {
     if (!win) throw new Error("无主窗口，无法截图");
     const XHTML = "http://www.w3.org/1999/xhtml";
     const { HiddenBrowser } = ChromeUtils.importESModule("chrome://zotero/content/HiddenBrowser.mjs");
-    const dataURL = "data:text/html;charset=utf-8," + encodeURIComponent(html);
+    const loadURL = this._htmlToDataURL(html);
     const hb = new HiddenBrowser();
     try {
-      await hb.load(dataURL);
+      await hb.load(loadURL);
       if (typeof hb.waitForDocument === "function") await hb.waitForDocument();
       await new Promise((r) => win.setTimeout(r, opts.settleMs != null ? opts.settleMs : 450)); // fonts/images/paint settle
       const br = hb._browser || hb.browser;
@@ -105,27 +129,55 @@ Object.assign(AIReader, {
     return this._parseReviewVerdict(ans);
   },
 
-  // --- can the model ACTUALLY read an image? probe once, cache result ---
+  // --- can the model ACTUALLY read an image? probe once per (base,fmt,model) ---
   // Must verify the model truly SEES the picture — a trivial "reply OK" prompt is
   // a false positive (a text-only model like ERNIE-Flash answers OK without ever
   // receiving the image, which would make the review loop "fix" every page from a
-  // blank read and wreck the content). So we render a known number and require the
-  // model to read it back; mismatch / throw ⇒ no vision ⇒ degrade to CSS-only.
+  // blank read and wreck the content). Keyed by endpoint+format+model so
+  // switching models in the UI re-probes instead of sticking to a stale verdict.
+  _visionProbeKey() {
+    const k = String(this.getPref("apiKey") || "").trim();
+    const kf = k ? (k.length + ":" + k.slice(-6)) : "";
+    return [this._normBase(), this._fmt(), (this.getPref("model") || "").trim(), kf].join("|");
+  },
+  _isTransientVisionError(e) {
+    const m = String((e && e.message) || e || "").toLowerCase();
+    return /abort|timeout|timed ?out|http 429|rate.?limit|http 5\d\d|network|failed to fetch|fetch failed|enotfound|econnrefused|socket hang|overloaded|网络请求失败/.test(m);
+  },
   async _visionAvailable() {
-    if (this._visionProbe != null) return this._visionProbe;
-    try {
-      const code = "73"; // arbitrary two-digit token the model must read off the image
-      const html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#cc0000"><div style="font:bold 240px sans-serif;color:#fff;text-align:center;padding-top:70px">' + code + '</div></body></html>';
-      const png = await this._renderHtmlToPng(html, { width: 420, height: 420, maxEdge: 420 });
-      const lang = this.getPref("language") || "中文";
-      const msgs = this.buildVisionMessages(this._fmt(), lang, "这张图里显示的数字是什么？只回答那个数字本身，不要任何其它文字。", png);
-      const ans = String((await this.callLLM(msgs)) || "");
-      this._visionProbe = ans.indexOf(code) >= 0;
-      if (!this._visionProbe) this.log("vision probe: model could not read the image (ans=" + ans.slice(0, 80) + ") → visual review disabled");
-    } catch (e) {
-      this.log("vision probe failed: " + (e && e.message) + " → visual review disabled");
-      this._visionProbe = false;
-    }
-    return this._visionProbe;
+    if (!this._visionProbes) this._visionProbes = new Map();
+    if (!this._visionInflight) this._visionInflight = new Map();
+    const key = this._visionProbeKey();
+    const cached = this._lruGet(this._visionProbes, key);
+    if (cached !== undefined) return cached;
+    if (this._visionInflight.has(key)) return this._visionInflight.get(key);
+    const p = (async () => {
+      let ok = false, cacheResult = false, rendered = false;
+      try {
+        const code = "73"; // arbitrary two-digit token the model must read off the image
+        const html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;background:#cc0000"><div style="font:bold 240px sans-serif;color:#fff;text-align:center;padding-top:70px">' + code + '</div></body></html>';
+        const png = await this._renderHtmlToPng(html, { width: 420, height: 420, maxEdge: 420 });
+        rendered = true; // local capture succeeded; from here on, non-transient LLM verdict is cacheable
+        const lang = this.getPref("language") || "中文";
+        const msgs = this.buildVisionMessages(this._fmt(), lang, "这张图里显示的数字是什么？只回答那个数字本身，不要任何其它文字。", png);
+        const ans = String((await this.callLLM(msgs)) || "");
+        ok = ans.indexOf(code) >= 0;
+        cacheResult = true;
+        if (!ok) this.log("vision probe: model could not read the image (ans=" + ans.slice(0, 80) + ") → visual review disabled");
+      } catch (e) {
+        this.log("vision probe failed: " + (e && e.message) + " → visual review disabled");
+        ok = false;
+        // Only cache a negative result when local rendering succeeded AND the
+        // LLM error is non-transient (e.g. HTTP 400 unsupported image). Local
+        // window/HiddenBrowser errors or network/429/5xx errors stay uncached.
+        cacheResult = rendered && !this._isTransientVisionError(e);
+      } finally {
+        this._visionInflight.delete(key);
+      }
+      if (cacheResult) this._lruSet(this._visionProbes, key, ok, 20);
+      return ok;
+    })();
+    this._visionInflight.set(key, p);
+    return p;
   },
 });

@@ -28,7 +28,7 @@ Object.assign(AIReader, {
     if (sections) {
       T.push(
         { name: "list_sections", description: "列出论文的章节大纲（标题、页码、句子数）。先调用它了解结构。", parameters: { type: "object", properties: {}, required: [] } },
-        { name: "read_section", description: "读取某一章节的全部句子，返回每句的 id、页码、文本。index 来自 list_sections。", parameters: { type: "object", properties: { index: { type: "integer", description: "章节序号" } }, required: ["index"] } },
+        { name: "read_section", description: "读取某一章节的句子，返回每句的 id、页码、文本。index 来自 list_sections；若返回 truncated，可传 offset 继续往后读。", parameters: { type: "object", properties: { index: { type: "integer", description: "章节序号" }, offset: { type: "integer", description: "起始句子下标（可选，默认 0）" } }, required: ["index"] } },
       );
     }
     if (figures) {
@@ -67,7 +67,7 @@ Object.assign(AIReader, {
 
   // The share agent's own tool executor: handle write_unit/render_preview/
   // finalize; delegate the paper-reading tools to the shared _execTool.
-  async _execShareTool(state, c, call) {
+  async _execShareTool(state, c, call, sig) {
     const name = call.name, args = call.args || {};
     if (name === "write_unit") {
       if (c.maxWrites && c.writes >= c.maxWrites) return { output: JSON.stringify({ error: "write limit reached" }), render: { label: "写入", outcome: "✕ 已达上限" } };
@@ -103,7 +103,7 @@ Object.assign(AIReader, {
       const n = this._sortedUnits(c.units).length;
       return { output: JSON.stringify({ ok: true, units: n }), render: { label: "定稿", outcome: "✓ " + n + " 单元" }, finish: true };
     }
-    return this._execTool(state, c, call);
+    return this._execTool(state, c, call, sig);
   },
 
   // ---- the agent loop (replaces _runArticleShare / _runDeckShare) ----
@@ -117,12 +117,21 @@ Object.assign(AIReader, {
     const figList = caps.regions ? this._figureListText(blocks) : "（无）"; // no renderable figures without page geometry
     const preset = kind === "deck" ? this._deckPreset(engine.preset) : null;
     const styleNote = kind === "article" ? this._articleVoice(engine.style) : "";
-    const canSee = await this._visionAvailable();
+    if (state.cancel) { bubble.classList.remove("aireader-streaming"); bubble.textContent = "（已停止）"; this.setStatus(state, "已停止。", "muted"); return; }
+    const rawRev = this.getPref("shareVisualReview");
+    const reviewEnabled = rawRev !== false && rawRev !== "false" && rawRev !== 0 && rawRev !== "0";
+    // Keep visual self-review (canReview) orthogonal to PDF figure reading
+    // (which is gated on caps.regions, not on canReview). Skip the vision probe
+    // entirely when visual self-review is disabled.
+    const hasVision = reviewEnabled ? await this._visionAvailable() : false;
+    const canReview = reviewEnabled && hasVision;
+    if (state.cancel) { bubble.classList.remove("aireader-streaming"); bubble.textContent = "（已停止）"; this.setStatus(state, "已停止。", "muted"); return; }
 
     bubble.classList.remove("aireader-streaming"); bubble.textContent = "";
     const doc = state.doc;
     const unitWord = kind === "deck" ? "页" : "节";
-    const headline = this._el(doc, "div", "aireader-agent-sum", "🔧 正在生成" + (kind === "deck" ? "放映幻灯" : "深度长文") + "…" + (canSee ? "" : "（当前模型不支持看图，跳过真图自检）"));
+    const noSeeReason = !reviewEnabled ? "（已关闭视觉自检）" : "（当前模型不支持看图，跳过真图自检）";
+    const headline = this._el(doc, "div", "aireader-agent-sum", "🔧 正在生成" + (kind === "deck" ? "放映幻灯" : "深度长文") + "…" + (canReview ? "" : noSeeReason));
     bubble.appendChild(headline);
     // Compact progress UI (no raw tool-call timeline): one status line + a live
     // per-unit checklist whose rows update in place as units are written / previewed.
@@ -153,7 +162,7 @@ Object.assign(AIReader, {
       sections, byId, reads: 0, maxReads: MAX_READS,
       units: {}, writes: 0, maxWrites: MAX_WRITES, previews: 0, maxPreviews: MAX_PREVIEWS,
       kind, preset, presetVars: preset && preset.rootVars, fonts: preset && preset.fonts,
-      resolver, canSee, finalizeArgs: null, execTool: this._execShareTool,
+      resolver, canSee: canReview, finalizeArgs: null, execTool: this._execShareTool,
     };
     const setHead = (done) => { headline.textContent = (done || ("🔧 正在生成" + (kind === "deck" ? "放映幻灯" : "深度长文") + "…")) + " · 已写 " + this._sortedUnits(c.units).length + " 个" + unitWord + (c.previews ? " · 校对 " + c.previews + " 次" : ""); };
 
@@ -161,12 +170,12 @@ Object.assign(AIReader, {
     // read. Drop those dead tools and inject the full text directly so the model
     // still has material to write from.
     const structural = sections.length > 0;
-    const sys = this._shareAgentPrompt(kind, lang, figList, preset, styleNote, canSee);
+    const sys = this._shareAgentPrompt(kind, lang, figList, preset, styleNote, canReview);
     const flowHint = structural ? "先 list_sections 了解结构，再逐" + unitWord + " write_unit，" : "下面已给出全文，直接逐" + unitWord + " write_unit，";
-    let firstUser = (kind === "deck" ? "请为这篇论文做一套放映幻灯。" : "请为这篇论文写一篇图文并茂的深度长文。") + flowHint + (canSee ? "用 render_preview 看真实渲染效果、发现问题就改，" : "") + "最后 finalize。";
+    let firstUser = (kind === "deck" ? "请为这篇论文做一套放映幻灯。" : "请为这篇论文写一篇图文并茂的深度长文。") + flowHint + (canReview ? "用 render_preview 看真实渲染效果、发现问题就改，" : "") + "最后 finalize。";
     if (!structural) { try { firstUser += "\n\n论文正文：\n\n" + this.buildContextBounded(blocks); } catch (e) {} }
     const messages = [{ role: "system", content: sys }, { role: "user", content: firstUser }];
-    const tools = this._shapeTools(fmt, this._shareAgentToolDecls(kind, canSee, { sections: structural, figures: caps.regions }));
+    const tools = this._shapeTools(fmt, this._shareAgentToolDecls(kind, canReview, { sections: structural, figures: caps.regions }));
 
     let finalized = false;
     try {
@@ -176,18 +185,25 @@ Object.assign(AIReader, {
         if (c.writes >= c.maxWrites) { statusRow.textContent = "已达写入上限，正在定稿…"; }
         this.setStatus(state, "生成中… 第 " + (turn + 1) + " 步", "busy");
         let data;
+        const ab = this._abortGuard(() => state.cancel);
         try {
-          const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) });
+          const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) }, { abortSignal: ab.signal });
+          if (state.cancel) break;
           const raw = await resp.text();
+          if (state.cancel) break;
           if (!resp.ok) throw this._fail(resp, raw);
           data = this._parseOrThrow(raw);
           if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-        } catch (e) { this.log("agentShare turn error: " + e); statusRow.textContent = "请求失败：" + String(e.message || e).slice(0, 80); break; }
+        } catch (e) {
+          if (state.cancel) break;
+          this.log("agentShare turn error: " + e); statusRow.textContent = "请求失败：" + String(e.message || e).slice(0, 80); break;
+        } finally { ab.dispose(); }
+        if (state.cancel) break;
         const parsed = this._parseToolCalls(fmt, data);
         if (!parsed.calls.length) {
           // No tool call: nudge once if nothing written yet, else treat the plain
           // reply as the model deciding it's done (fall back to finalize).
-          if (!nudged && this._sortedUnits(c.units).length === 0) { nudged = true; this._pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：" + (structural ? "先 list_sections，再逐个 write_unit，" : "直接逐个 write_unit，") + (canSee ? "用 render_preview 自查，" : "") + "最后 finalize。" }); continue; }
+          if (!nudged && this._sortedUnits(c.units).length === 0) { nudged = true; this._pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：" + (structural ? "先 list_sections，再逐个 write_unit，" : "直接逐个 write_unit，") + (canReview ? "用 render_preview 自查，" : "") + "最后 finalize。" }); continue; }
           break;
         }
         this._pushAssistantToolTurn(fmt, messages, parsed);

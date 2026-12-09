@@ -37,6 +37,26 @@ AIReader = {
   getPref(key) { return Zotero.Prefs.get("aireader." + key); },
   log(msg) { Zotero.debug("[AIReader] " + msg); },
 
+  // Bounded Map accessors (true LRU by insertion order) so long Zotero sessions
+  // don't accumulate unbounded per-paper caches or evict active papers.
+  _lruGet(map, key) {
+    if (!map || key == null || !map.has(key)) return undefined;
+    const val = map.get(key);
+    map.delete(key);
+    map.set(key, val);
+    return val;
+  },
+  _lruSet(map, key, val, max) {
+    if (!map || key == null) return;
+    if (map.has(key)) map.delete(key);
+    map.set(key, val);
+    const cap = max || 50;
+    while (map.size > cap) {
+      const oldest = map.keys().next().value;
+      map.delete(oldest);
+    }
+  },
+
   // Temperature is OPT-IN: only sent when the user entered a value. Empty/blank
   // means "use the model's default" and the field is omitted entirely — some
   // models (OpenAI reasoning models like gpt-5 / o-series on /responses) reject
@@ -136,11 +156,14 @@ AIReader = {
   },
 
   unregisterAll() {
+    let flushPromise = null;
+    try { if (this._flushSyncedChats) flushPromise = this._flushSyncedChats(); } catch (e) {}
     try { Zotero.ItemPaneManager.unregisterSection("ai-reader-summary"); } catch (e) {}
     try { if (this._prefPaneID) Zotero.PreferencePanes.unregister(this._prefPaneID); } catch (e) {}
     try { if (this._selectionHandler) Zotero.Reader.unregisterEventListener("renderTextSelectionPopup", this._selectionHandler); } catch (e) {}
     try { if (this._ctxHandler) { Zotero.Reader.unregisterEventListener("createViewContextMenu", this._ctxHandler); Zotero.Reader.unregisterEventListener("createSelectorContextMenu", this._ctxHandler); } } catch (e) {}
     try { this.stopDevBridge(); } catch (e) {}
+    return flushPromise || Promise.resolve();
   },
 
   // ---------------------------------------------------------- dev bridge
@@ -162,8 +185,9 @@ AIReader = {
     const outPath = PathUtils.join(dir, "out.json");
     this._devWin = win;
     IOUtils.makeDirectory(dir, { ignoreExisting: true }).catch(() => {});
-    let lastSeq = -1;
+    let lastSeq = -1, busy = false;
     const tick = async () => {
+      if (busy) return;
       let cmd;
       try {
         if (!(await IOUtils.exists(cmdPath))) return;
@@ -171,21 +195,21 @@ AIReader = {
       } catch (e) { return; }
       if (!cmd || typeof cmd.seq !== "number" || cmd.seq === lastSeq) return;
       lastSeq = cmd.seq;
+      busy = true;
       const logs = [];
       const origLog = this.log;
-      this.log = (m) => { try { logs.push(String(m)); } catch (e) {} try { origLog.call(AIReader, m); } catch (e) {} };
+      const localLog = (m) => { try { logs.push(String(m)); } catch (e) {} try { origLog.call(AIReader, m); } catch (e) {} };
       let out;
       try {
         const fn = new Function("Zotero", "PathUtils", "IOUtils", "Services", "log",
           "return (async () => {\n" + String(cmd.code || "") + "\n})();");
-        const result = await fn.call(this, Zotero, PathUtils, IOUtils, (typeof Services !== "undefined" ? Services : null), this.log);
+        const result = await fn.call(this, Zotero, PathUtils, IOUtils, (typeof Services !== "undefined" ? Services : null), localLog);
         out = { seq: cmd.seq, ok: true, result: this._devSafe(result), logs: logs, ts: Date.now() };
       } catch (e) {
         out = { seq: cmd.seq, ok: false, error: String((e && e.stack) || e), logs: logs, ts: Date.now() };
-      } finally {
-        this.log = origLog;
       }
       try { await IOUtils.writeUTF8(outPath, JSON.stringify(out)); } catch (e) { origLog.call(AIReader, "devBridge write: " + e); }
+      finally { busy = false; }
     };
     this._devTimer = win.setInterval(() => { tick().catch(() => {}); }, 500);
     this.log("devBridge ON → " + dir);

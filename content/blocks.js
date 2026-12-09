@@ -10,11 +10,13 @@ Object.assign(AIReader, {
   // ---------------------------------------------------------------- blocks
   async ensureBlocks(state) {
     if (state.blocks && state.blocks.length) return state.blocks;
+    const cached = state.attachment && this._lruGet(this._blockStore, state.attachment.key);
+    if (cached && cached.length) { state.blocks = cached; return cached; }
     this.setStatus(state, "正在提取正文…", "busy");
     const blocks = await this.extractBlocks(state.attachment.id);
     if (!blocks || !blocks.length) throw new Error("无法提取结构化文本（是文字版 PDF 吗？）。");
     state.blocks = blocks;
-    this._blockStore.set(state.attachment.key, blocks);
+    this._lruSet(this._blockStore, state.attachment.key, blocks, 40);
     this.saveCache(state.attachment, blocks).catch(() => {});
     return blocks;
   },
@@ -168,9 +170,27 @@ Object.assign(AIReader, {
     if (fp) { try { const cache = PathUtils.join(PathUtils.parent(fp), ".zotero-ft-cache"); if (await IOUtils.exists(cache)) text = await IOUtils.readUTF8(cache); } catch (e) { this.log("ft-cache: " + e); } }
     // 2) the indexed attachmentText getter (also backed by that cache)
     if (!text.trim()) { try { text = (await item.attachmentText) || ""; } catch (e) {} }
-    // 3) last resort: strip the raw HTML file (guarded + size-capped)
+    // 3) last resort: strip the raw HTML file (bounded read + strip huge
+    //    SingleFile base64 assets & <style> before slicing so <body> survives)
     if (!text.trim() && fp) {
-      try { if (await IOUtils.exists(fp)) { let raw = await IOUtils.readUTF8(fp); if (raw.length > 4000000) raw = raw.slice(0, 4000000); text = this._htmlToText(raw) || ""; } } catch (e) { this.log("strip snapshot: " + e); }
+      try {
+        if (await IOUtils.exists(fp)) {
+          let raw = "";
+          if (typeof IOUtils.read === "function") {
+            const bytes = await IOUtils.read(fp, { maxBytes: 20 * 1024 * 1024 });
+            raw = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+          } else {
+            raw = await IOUtils.readUTF8(fp);
+          }
+          // Strip huge inline data: base64 blobs and <style> blocks first so
+          // SingleFile snapshots don't exhaust the char cap inside <head>.
+          raw = raw.replace(/data:[^"')\s]{1,80};base64,[A-Za-z0-9+/=\s]{256,}/gi, "");
+          raw = raw.replace(/<style\b[^>]*>[\s\S]*?(?:<\/style\s*>|$)/gi, " ");
+          if (raw.length > 4000000) raw = raw.slice(0, 4000000);
+          const parsed = this._htmlToText(raw, 200000);
+          text = (typeof parsed === "string" ? parsed : (parsed && parsed.text)) || "";
+        }
+      } catch (e) { this.log("strip snapshot: " + e); }
     }
     if (!text || !text.trim()) return null;
     const paras = text.split(/\n\s*\n|\n/).map((t) => t.replace(/[ \t ]+/g, " ").trim()).filter((t) => t.length > 1);
@@ -233,7 +253,8 @@ Object.assign(AIReader, {
     let id = 0;
     return paras.map((t) => {
       const body = t.length > 2000 ? t.slice(0, 2000) + "…" : t;
-      return { id: id++, type: "paragraph", text: body, position: null, anchor: true, query: this._searchAnchor(t), pageLabel: "", pageHeight: 792 };
+      const type = this._looksLikeHeading(t) ? "heading" : "paragraph";
+      return { id: id++, type: type, text: body, position: null, anchor: true, query: this._searchAnchor(t), pageLabel: "", pageHeight: 792 };
     });
   },
 
@@ -263,75 +284,157 @@ Object.assign(AIReader, {
     return lines.join("\n") + this._figIndex(blocks);
   },
 
+  _cappedFigIndex(blocks, maxChars) {
+    let figIdx = this._figIndex(blocks) || "";
+    if (!figIdx) return "";
+    const figCap = Math.floor(maxChars * 0.2);
+    if (figCap <= 0) return "";
+    if (figIdx.length > figCap) figIdx = figIdx.slice(0, figCap) + "\n…（其余图表索引略）";
+    return figIdx;
+  },
+
   // Broad context that survives long papers: if the whole body fits the budget,
   // use it all; otherwise keep the beginning (abstract/intro) AND the end
   // (conclusion) and mark the omitted middle — instead of a hard cut that drops
   // the entire back half of the paper.
   buildContextBounded(blocks, maxChars) {
-    maxChars = maxChars || Number(this.getPref("maxChars")) || 60000;
+    const rawMax = Number(maxChars || this.getPref("maxChars"));
+    maxChars = rawMax > 0 ? rawMax : 60000;
+    const figIdx = this._cappedFigIndex(blocks, maxChars);
+    const bodyMax = Math.max(Math.min(maxChars, 1000), maxChars - figIdx.length);
     const text = (blocks || []).filter((b) => b.type !== "image" && b.type !== "math" && b.text);
     const lineOf = (b) => "[B" + b.id + " p" + b.pageLabel + "] " + b.text;
     const all = text.map(lineOf);
     const sum = all.reduce((s, l) => s + l.length + 1, 0);
-    if (sum <= maxChars) return all.join("\n") + this._figIndex(blocks);
-    const headBudget = Math.floor(maxChars * 0.6), tailBudget = maxChars - headBudget;
+    if (sum <= bodyMax) return all.join("\n") + figIdx;
+    const headBudget = Math.floor(bodyMax * 0.6), tailBudget = bodyMax - headBudget;
     const head = []; let ht = 0;
     for (const b of text) { const l = lineOf(b); if (ht + l.length > headBudget) break; head.push(l); ht += l.length + 1; }
     const tail = []; let tt = 0;
     for (let i = text.length - 1; i >= 0; i--) { const l = lineOf(text[i]); if (tt + l.length > tailBudget) break; tail.unshift(l); tt += l.length + 1; }
-    return head.join("\n") + "\n\n…（中间内容略，可在对话中追问细节）…\n\n" + tail.join("\n") + this._figIndex(blocks);
+    return head.join("\n") + "\n\n…（中间内容略，可在对话中追问细节）…\n\n" + tail.join("\n") + figIdx;
   },
+
+  _STOPWORDS: new Set([
+    "the", "and", "for", "that", "this", "with", "from", "are", "was", "were",
+    "have", "has", "had", "can", "could", "will", "would", "may", "might", "not",
+    "but", "into", "over", "also", "than", "then", "they", "them", "their", "there",
+    "these", "those", "what", "which", "when", "where", "how", "why", "who", "its",
+    "our", "your", "about", "been", "being", "more", "most", "some", "such", "only",
+    "very", "just", "of", "to", "in", "on", "at", "by", "as", "is", "it", "be", "or",
+    "an", "we", "do", "if", "so", "no", "up", "out", "all",
+    "的", "了", "是", "在", "和", "与", "或", "有", "为", "对", "中", "上", "下",
+    "之", "也", "都", "就", "而", "及", "着", "被", "把", "给", "让", "从", "到",
+    "这", "那", "个", "些", "我", "你", "他", "她", "它", "们", "请", "问", "吗", "呢", "吧", "啊",
+  ]),
 
   tokenize(s) {
     const out = [];
     const low = (s || "").toLowerCase();
-    const latin = low.match(/[a-z0-9]{2,}/g) || [];
-    for (const w of latin) out.push(w);
+    // Keep 2+ letter words AND single/multi-digit numbers (so "Figure 3" / "Table 2" match)
+    const latin = low.match(/[a-z]{2,}|[0-9]+|[a-z][0-9]+/g) || [];
+    for (const w of latin) if (!this._STOPWORDS.has(w)) out.push(w);
     const cjk = (s || "").match(/[一-鿿]/g) || [];
-    for (const c of cjk) out.push(c);
+    for (const c of cjk) if (!this._STOPWORDS.has(c)) out.push(c);
     return out;
   },
 
+  _blockTokens(b) {
+    if (!this._tokCache) this._tokCache = new WeakMap();
+    let t = this._tokCache.get(b);
+    if (!t) { t = this.tokenize(b.text); this._tokCache.set(b, t); }
+    return t;
+  },
+
   // Query-relevant context via TF-IDF retrieval (keeps token use down and
-  // citations precise on long papers).
+  // citations precise on long papers). Selects highest-scoring blocks first
+  // within the char budget, then emits them in original document order so
+  // high-scoring passages late in a long paper are never dropped.
   buildRetrievedContext(blocks, query) {
-    const maxChars = Number(this.getPref("maxChars")) || 60000;
+    const rawMax = Number(this.getPref("maxChars"));
+    const maxChars = rawMax > 0 ? rawMax : 60000;
     const qtok = this.tokenize(query);
-    if (!qtok.length) return this.buildContext(blocks);
-    const textBlocks = blocks.filter((b) => b.type !== "image" && b.type !== "math" && b.text);
-    const toks = textBlocks.map((b) => this.tokenize(b.text));
+    if (!qtok.length) return this.buildContextBounded(blocks, maxChars);
+    const figIdx = this._cappedFigIndex(blocks, maxChars);
+    const bodyBudget = Math.max(Math.min(maxChars, 1000), maxChars - figIdx.length);
+    const textBlocks = (blocks || []).filter((b) => b.type !== "image" && b.type !== "math" && b.text);
+    const toks = textBlocks.map((b) => this._blockTokens(b));
     const df = new Map();
     for (const t of toks) for (const w of new Set(t)) df.set(w, (df.get(w) || 0) + 1);
     const N = textBlocks.length || 1;
     const qset = new Set(qtok);
+    const lineOf = (b) => "[B" + b.id + " p" + b.pageLabel + "] " + b.text;
     const scored = textBlocks.map((b, i) => {
       const tf = new Map();
       for (const w of toks[i]) if (qset.has(w)) tf.set(w, (tf.get(w) || 0) + 1);
       let s = 0;
       for (const w of qset) if (tf.has(w)) s += tf.get(w) * Math.log(1 + N / ((df.get(w) || 0) + 1));
-      return { id: b.id, s };
+      return { id: b.id, s, b };
     });
     const chosen = new Set();
-    for (const b of blocks) if (b.type === "heading") chosen.add(b.id); // keep structure
+    let used = 0;
+    // Keep section headings for document structure (capped so huge heading lists
+    // can't starve body blocks).
+    const headingCap = Math.floor(bodyBudget * 0.25);
+    let headingUsed = 0;
+    for (const b of blocks || []) {
+      if (b.type === "heading" && b.text) {
+        const len = lineOf(b).length + 1;
+        if (headingUsed + len <= headingCap) { chosen.add(b.id); headingUsed += len; used += len; }
+      }
+    }
     scored.sort((a, b) => b.s - a.s);
-    for (const { id, s } of scored) { if (s <= 0) break; chosen.add(id); }
-    // Headings are always kept for structure, so a low-signal query (a short or
-    // CJK query against an English paper → all scores 0) can leave ONLY headings
-    // chosen. That would feed the model a table of contents with no prose and
-    // make it refuse ("只有章节目录和图表索引，没有正文"). If too few BODY blocks
-    // actually matched, fall back to the full bounded context instead.
+    // Count how many BODY blocks matched the query. If 0 matched (e.g. a CJK
+    // query against an English paper), fall back to the full bounded context.
+    // If 1–4 matched (e.g. a niche term in a long paper), KEEP those hits first
+    // and pad remaining budget with head + tail context so neither the niche hit
+    // nor the surrounding paper overview is lost.
     let bodyHits = 0;
-    for (const b of blocks) if (chosen.has(b.id) && b.type !== "heading" && b.type !== "image" && b.type !== "math" && b.text) bodyHits++;
-    if (bodyHits < 5) return this.buildContextBounded(blocks, maxChars);
-    const lines = []; let total = 0;
-    for (const b of blocks) {
+    for (const item of scored) {
+      if (item.s <= 0) break;
+      if (item.b.type !== "heading") bodyHits++;
+    }
+    if (bodyHits === 0) return this.buildContextBounded(blocks, maxChars);
+    // Greedily pick highest-scoring body blocks that fit the remaining budget.
+    let chosenBody = 0;
+    for (const item of scored) {
+      if (item.s <= 0) break;
+      if (chosen.has(item.id)) continue;
+      const len = lineOf(item.b).length + 1;
+      if (used + len > bodyBudget) continue;
+      chosen.add(item.id);
+      used += len;
+      if (item.b.type !== "heading") chosenBody++;
+    }
+    if (bodyHits < 5 && used < bodyBudget) {
+      const rem = bodyBudget - used;
+      const headBudget = Math.floor(rem * 0.6), tailBudget = rem - headBudget;
+      let hu = 0, tu = 0;
+      for (const b of textBlocks) {
+        if (chosen.has(b.id)) continue;
+        const len = lineOf(b).length + 1;
+        if (hu + len > headBudget) break;
+        chosen.add(b.id); hu += len; used += len;
+        if (b.type !== "heading") chosenBody++;
+      }
+      for (let i = textBlocks.length - 1; i >= 0; i--) {
+        const b = textBlocks[i];
+        if (chosen.has(b.id)) continue;
+        const len = lineOf(b).length + 1;
+        if (tu + len > tailBudget) break;
+        chosen.add(b.id); tu += len; used += len;
+        if (b.type !== "heading") chosenBody++;
+      }
+    }
+    // Never feed a table-of-contents with zero prose blocks to the model.
+    if (chosenBody === 0) return this.buildContextBounded(blocks, maxChars);
+    const lines = [];
+    for (const b of blocks || []) {
       if (!chosen.has(b.id) || b.type === "image" || b.type === "math") continue;
-      const line = "[B" + b.id + " p" + b.pageLabel + "] " + b.text;
-      if (total + line.length > maxChars) break;
-      lines.push(line); total += line.length + 1;
+      lines.push(lineOf(b));
     }
     if (lines.length < 3) return this.buildContextBounded(blocks, maxChars); // fall back if query too sparse
-    return lines.join("\n") + this._figIndex(blocks);
+    return lines.join("\n") + figIdx;
   },
 
   // -------------------------------------- snapshot / non-PDF navigation

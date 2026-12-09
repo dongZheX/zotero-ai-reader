@@ -111,13 +111,8 @@ Object.assign(AIReader, {
         try { errMsg.remove(); } catch (e) {}
         if (!opts.skipUser) {
           try { if (userMsg) userMsg.remove(); } catch (e) {}
-          // drop the failed user turn (+ any partial tool turns) from live; the
-          // re-send will re-add it.
-          if (state.live) { const msgs = state.live.messages; for (let i = msgs.length - 1; i >= 0; i--) if (this._isUserTurn(msgs[i])) { msgs.splice(i); break; } }
-        } else {
-          // regen-style retry: keep the existing user turn, drop only its partials.
-          this._rollbackLiveToLastUser(state);
         }
+        // state.live was already rolled back cleanly in _send's catch block.
         this._send(state, text, opts);
       });
       row.appendChild(btn);
@@ -137,25 +132,71 @@ Object.assign(AIReader, {
     return this._send(state, q, opts);
   },
 
+  // Coalesced chat loader: shares one array instance across concurrent callers
+  // for the same attachment, and respects clear epochs so an in-flight disk
+  // read can never resurrect a conversation the user just cleared.
+  _getChatEpoch(key) {
+    return (this._chatEpochs && this._chatEpochs.get(key)) || 0;
+  },
+  _bumpChatEpoch(key) {
+    this._chatEpochs = this._chatEpochs || new Map();
+    this._chatEpochs.set(key, (this._chatEpochs.get(key) || 0) + 1);
+    if (this._chatLoadInflight) this._chatLoadInflight.delete(key);
+  },
+  async _ensureChatLoaded(attachment, cacheEmpty) {
+    const key = attachment && attachment.key;
+    if (!key) return [];
+    const hit = this._lruGet(this._chatStore, key);
+    if (hit) return hit;
+    this._chatEpochs = this._chatEpochs || new Map();
+    this._chatLoadInflight = this._chatLoadInflight || new Map();
+    const startEpoch = this._getChatEpoch(key);
+    let entry = this._chatLoadInflight.get(key);
+    if (!entry || entry.epoch !== startEpoch) {
+      const p = Promise.resolve(this.loadChat(attachment))
+        .catch(() => null)
+        .finally(() => {
+          const cur = this._chatLoadInflight.get(key);
+          if (cur && cur.p === p) this._chatLoadInflight.delete(key);
+        });
+      entry = { p, epoch: startEpoch };
+      this._chatLoadInflight.set(key, entry);
+    }
+    const loaded = (await entry.p) || [];
+    // Re-check after await: another caller may have populated or cleared it.
+    const existing = this._lruGet(this._chatStore, key);
+    if (existing) return existing;
+    const cleared = this._getChatEpoch(key) !== entry.epoch;
+    const hist = cleared ? [] : loaded;
+    if (cacheEmpty || hist.length) this._lruSet(this._chatStore, key, hist, 80);
+    return hist;
+  },
+
   async _send(state, text, opts) {
     opts = opts || {};
+    if (!state || !state.attachment) return;
     if (!this.requireKey(state)) return;
     if (state.streaming) return;
-    const key = state.attachment.key;
-    let hist = this._chatStore.get(key);
-    if (!hist) { hist = []; this._chatStore.set(key, hist); }
-
-    const userMsg = !opts.skipUser ? this.appendUserMsg(state, text) : null;
-    const { msg, bubble } = this.appendAssistantMsg(state);
-    bubble.classList.add("aireader-streaming");
     state.streaming = true; state.cancel = false; this.updateSendButton(state);
-
+    let userMsg = null, msg = null, bubble = null;
     const meta = {};
+    let liveStartLen = null;
+    const rollbackCancelledLive = () => {
+      if (!state.live) return;
+      if (opts.skipUser) this._rollbackLiveToLastUser(state);
+      else if (liveStartLen != null) state.live.messages.splice(liveStartLen);
+    };
     try {
+      const key = state.attachment.key;
+      const hist = await this._ensureChatLoaded(state.attachment, true);
+      userMsg = !opts.skipUser ? this.appendUserMsg(state, text) : null;
+      const appended = this.appendAssistantMsg(state);
+      msg = appended.msg; bubble = appended.bubble;
+      bubble.classList.add("aireader-streaming");
       await this.ensureBlocks(state);
-      // Fold older turns into a rolling summary so long chats don't lose their
-      // early context when we slice to the most recent turns.
-      await this._compactHistory(key, hist);
+      // Do NOT call _compactHistory here — that mutates & truncates the saved
+      // UI history. Live context size is managed non-destructively by
+      // _compactLive below.
       const sumNote = this._histSummary.get(key);
       const deep = !!this._deepRead;
       let sys;
@@ -209,9 +250,17 @@ Object.assign(AIReader, {
       // persists across questions; compact it when it grows too large. The read
       // tool results already live in `convo`, so we no longer inject _priorContext.
       this._ensureLive(state);
-      if (opts.skipUser) this._rollbackLiveToLastUser(state); // regen: redo the last question
+      if (opts.skipUser) {
+        this._rollbackLiveToLastUser(state); // regen: redo the last question
+      } else {
+        // Drop any dangling unanswered user turn left by a previously failed
+        // regen so it never leaks into a brand-new question.
+        const lm = state.live.messages;
+        while (lm.length && this._isUserTurn(lm[lm.length - 1])) lm.pop();
+      }
       await this._compactLive(state, meta);
       const convo = state.live.messages;
+      liveStartLen = convo.length;
       if (!opts.skipUser) convo.push({ role: "user", content: text });
       const withSys = () => [{ role: "system", content: sys }, ...convo];
 
@@ -291,6 +340,18 @@ Object.assign(AIReader, {
       }
 
       bubble.classList.remove("aireader-streaming");
+      if (state.cancel) {
+        // Unconditionally roll back state.live on cancel so no orphan tool_use,
+        // tool_calls, or unsigned thinking block can poison subsequent turns.
+        rollbackCancelledLive();
+        if (!full) {
+          bubble.textContent = "（已停止）";
+        } else {
+          this.enhanceMessage(state, answerEl, full + "\n\n（已停止）");
+        }
+        this.setStatus(state, "", "");
+        return;
+      }
       this.enhanceMessage(state, answerEl, full);
       this.addAssistantActions(state, msg, full, text);
       this.addMetaLine(state, msg, meta, full);
@@ -305,9 +366,12 @@ Object.assign(AIReader, {
         else { const { count } = await this.autoApplyDirectives(state, full); this.setStatus(state, count ? ("已自动高亮 " + count + " 处。") : "未识别到可高亮的句子。", count ? "ok" : "muted"); }
       }
     } catch (e) {
-      bubble.classList.remove("aireader-streaming");
-      bubble.textContent = (state.cancel ? "（已停止）" : this._friendlyError(e));
-      if (!state.cancel) this._addRetry(state, msg, userMsg, text, opts);
+      if (bubble) bubble.classList.remove("aireader-streaming");
+      // Always roll back the failed/cancelled turn from state.live so neither
+      // Retry nor a subsequent brand-new prompt sees an orphaned user/tool turn.
+      rollbackCancelledLive();
+      if (bubble) bubble.textContent = (state.cancel ? "（已停止）" : this._friendlyError(e));
+      if (!state.cancel && msg) this._addRetry(state, msg, userMsg, text, opts);
     } finally {
       this._stopWait(state);
       state.streaming = false; this.updateSendButton(state);
@@ -394,14 +458,14 @@ Object.assign(AIReader, {
   // from the in-memory store, then disk cache, then a fresh extraction (cached).
   async _basketBlocks(state, p) {
     if (state.attachment && p.key === state.attachment.key && state.blocks && state.blocks.length) return state.blocks;
-    let blocks = this._blockStore.get(p.key);
+    let blocks = this._lruGet(this._blockStore, p.key);
     if (blocks && blocks.length) return blocks;
     try {
       const att = Zotero.Items.get(p.id);
       if (att) { const disk = await this.loadCache(att); if (disk && disk.blocks && disk.blocks.length) blocks = disk.blocks; }
     } catch (e) {}
     if (!(blocks && blocks.length)) { try { blocks = await this.extractBlocks(p.id); } catch (e) { this.log("basket extract " + p.key + ": " + e); } }
-    if (blocks && blocks.length) this._blockStore.set(p.key, blocks);
+    if (blocks && blocks.length) this._lruSet(this._blockStore, p.key, blocks, 40);
     return blocks || [];
   },
   // Assemble a labelled multi-document context: for each basket paper, the most
@@ -504,15 +568,65 @@ Object.assign(AIReader, {
   // parent item. Its body is the chat JSON, HTML-escaped inside <pre>. Zotero
   // notes sync across machines; this note is separate from the user-readable
   // "存为笔记" note so the two never collide. ----
+  // Non-destructive copy trimmed to stay safely under Zotero's ~250KB note
+  // sync limit (keeps most recent messages; truncates an oversized single
+  // message copy and enforces final HTML-escaped budget <= 220KB).
+  _capSyncedMessages(hist, maxChars) {
+    const cap = maxChars || 180000;
+    const arr = Array.isArray(hist) ? hist : [];
+    const out = [];
+    let used = 0;
+    for (let i = arr.length - 1; i >= 0; i--) {
+      let item = arr[i];
+      let s = "";
+      try { s = JSON.stringify(item); } catch (e) { continue; }
+      if (!out.length && s.length > cap && item && typeof item.content === "string") {
+        // Truncate a single oversized message copy so it still syncs under Zotero's limit.
+        const keep = Math.max(1000, cap - 512);
+        item = Object.assign({}, item, { content: item.content.slice(0, keep) + "\n…（过长已截断，完整内容保留在本地缓存）" });
+        try { s = JSON.stringify(item); } catch (e) { continue; }
+      }
+      if (out.length && used + s.length > cap) break;
+      out.unshift(item);
+      used += s.length + 1;
+    }
+    return out;
+  },
   _chatDataToNote(hist) {
-    const json = JSON.stringify({ version: 1, date: new Date().toISOString(), messages: hist });
-    return "<p>AI Reader 对话记录（自动同步，请勿编辑）</p>\n<pre data-air-chat=\"1\">" + this._escapeHTML(json) + "</pre>";
+    const MAX_ESCAPED = 220000;
+    let capped = this._capSyncedMessages(hist, 160000);
+    let escaped = "";
+    const encode = (msgs) => this._escapeHTML(JSON.stringify({ version: 1, date: new Date().toISOString(), messages: msgs }));
+    escaped = encode(capped);
+    while (escaped.length > MAX_ESCAPED && capped.length > 1) {
+      capped = capped.slice(1);
+      escaped = encode(capped);
+    }
+    if (escaped.length > MAX_ESCAPED && capped.length === 1 && capped[0] && typeof capped[0].content === "string") {
+      // Shrink single remaining message content until HTML-escaped payload fits.
+      let len = capped[0].content.length;
+      while (escaped.length > MAX_ESCAPED && len > 500) {
+        len = Math.floor(len * 0.65);
+        capped = [Object.assign({}, capped[0], { content: capped[0].content.slice(0, len) + "\n…（过长已截断）" })];
+        escaped = encode(capped);
+      }
+    }
+    return "<p>AI Reader 对话记录（自动同步，请勿编辑）</p>\n<pre data-air-chat=\"1\">" + escaped + "</pre>";
   },
   _parseChatDataNote(html) {
     try {
       const m = /<pre[^>]*data-air-chat[^>]*>([\s\S]*?)<\/pre>/i.exec(html || "");
       if (!m) return null;
-      const json = m[1].replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+      // Strip optional ProseMirror <code>...</code> wrapper and single-pass
+      // unescape named, decimal, and hex entities (never double-unescapes).
+      const inner = m[1].trim().replace(/^<code[^>]*>/i, "").replace(/<\/code>$/i, "");
+      const MAP = { nbsp: " ", lt: "<", gt: ">", quot: '"', apos: "'", amp: "&" };
+      const json = inner.replace(/&(?:(nbsp|lt|gt|quot|apos|amp)|#x([0-9a-f]+)|#(\d+));/gi, (_w, name, hex, dec) => {
+        if (name) return MAP[name.toLowerCase()];
+        const cp = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+        if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return "\uFFFD";
+        return String.fromCodePoint(cp);
+      });
       const obj = JSON.parse(json);
       return Array.isArray(obj.messages) ? { date: obj.date || "", messages: obj.messages } : null;
     } catch (e) { return null; }
@@ -537,16 +651,53 @@ Object.assign(AIReader, {
     if (!note) return null;
     return this._parseChatDataNote(note.getNote());
   },
+  // Per-key serialized sync write queue so concurrent timers/flushes can never
+  // create duplicate synced notes or let an older snapshot overwrite a newer one.
+  _enqueueChatWrite(key, attachment, snap) {
+    this._syncChatInFlight = this._syncChatInFlight || new Map();
+    const prev = this._syncChatInFlight.get(key) || Promise.resolve();
+    const next = prev
+      .catch(() => {})
+      .then(() => this._writeChatSynced(attachment, snap))
+      .catch((e) => this.log("writeChatSynced: " + e))
+      .finally(() => {
+        if (this._syncChatInFlight.get(key) === next) this._syncChatInFlight.delete(key);
+      });
+    this._syncChatInFlight.set(key, next);
+    return next;
+  },
   _syncChatDebounced(attachment, hist) {
     try {
       this._syncChatTimers = this._syncChatTimers || new Map();
       const key = attachment.libraryID + "-" + attachment.key;
       const prev = this._syncChatTimers.get(key);
-      if (prev) { try { clearTimeout(prev); } catch (e) {} }
-      const t = setTimeout(() => { this._syncChatTimers.delete(key); this._writeChatSynced(attachment, hist).catch((e) => this.log("writeChatSynced: " + e)); }, 4000);
-      if (t && t.unref) t.unref();
-      this._syncChatTimers.set(key, t);
+      if (prev) { try { clearTimeout(prev.timer); } catch (e) {} }
+      let snap = [];
+      try { snap = JSON.parse(JSON.stringify(Array.isArray(hist) ? hist : [])); } catch (e) { snap = Array.isArray(hist) ? hist.slice() : []; }
+      const timer = setTimeout(() => {
+        this._syncChatTimers.delete(key);
+        this._enqueueChatWrite(key, attachment, snap);
+      }, 4000);
+      if (timer && timer.unref) timer.unref();
+      this._syncChatTimers.set(key, { timer, attachment, hist: snap });
     } catch (e) { this.log("syncChatDebounced: " + e); }
+  },
+  // Flush any pending debounced chat-sync timers AND wait for all in-flight
+  // serialized note writes (awaited on shutdown / unregisterAll).
+  _flushSyncedChats() {
+    const jobs = [];
+    if (this._syncChatTimers && this._syncChatTimers.size) {
+      const entries = Array.from(this._syncChatTimers.entries());
+      this._syncChatTimers.clear();
+      for (const [key, item] of entries) {
+        try { clearTimeout(item.timer); } catch (e) {}
+        try { jobs.push(this._enqueueChatWrite(key, item.attachment, item.hist)); } catch (e) {}
+      }
+    }
+    if (this._syncChatInFlight && this._syncChatInFlight.size) {
+      for (const p of this._syncChatInFlight.values()) jobs.push(p);
+    }
+    return jobs.length ? Promise.allSettled(jobs) : Promise.resolve();
   },
   async _writeChatSynced(attachment, hist) {
     const parent = this._parentOf(attachment);

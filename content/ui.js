@@ -415,12 +415,21 @@ Object.assign(AIReader, {
       }
     };
     const msg = (t) => { wrap.textContent = t; wrap.style.cssText += ";color:" + C.muted + ";font-family:" + this._UIFONT + ";padding:6px 9px;"; };
-    if (state.modelList) { render(state.modelList); return; }
+    const k = String(this.getPref("apiKey") || "");
+    const cacheKey = [this._normBase(), this._fmt(), k.length + ":" + k.slice(-6)].join("|");
+    if (state.modelList && state.modelList.length && state.modelListKey === cacheKey) { render(state.modelList); return; }
     msg("加载模型中…");
     try {
       const ids = await this.fetchModels();
-      state.modelList = ids;
-      if (ids.length) render(ids); else msg("未获取到模型列表");
+      if (ids && ids.length) {
+        state.modelList = ids;
+        state.modelListKey = cacheKey;
+        render(ids);
+      } else {
+        state.modelList = null;
+        state.modelListKey = null;
+        msg("未获取到模型列表");
+      }
     } catch (e) { msg("加载失败: " + (e.message || e)); }
   },
 
@@ -470,11 +479,11 @@ Object.assign(AIReader, {
       state.attachment = att;
       if (!att) { this.setStatus(state, "No attachment found for this item.", "muted"); this.setComposerEnabled(state, false); return; }
       this.setComposerEnabled(state, true);
-      this._panels.set(att.key, state);
+      this._lruSet(this._panels, att.key, state, 20);
 
       // blocks: memory -> disk
-      let blocks = this._blockStore.get(att.key);
-      if (!blocks) { const disk = await this.loadCache(att); if (disk && disk.blocks) { blocks = disk.blocks; this._blockStore.set(att.key, blocks); } }
+      let blocks = this._lruGet(this._blockStore, att.key);
+      if (!blocks) { const disk = await this.loadCache(att); if (disk && disk.blocks) { blocks = disk.blocks; this._lruSet(this._blockStore, att.key, blocks, 40); } }
       if (blocks) state.blocks = blocks;
 
       // Now the document type is known: hide features it can't support (region
@@ -485,9 +494,9 @@ Object.assign(AIReader, {
         this.renderChips(state);
       } catch (e) { this.log("caps gating: " + e); }
 
-      // conversation: memory -> disk
-      let hist = this._chatStore.get(att.key);
-      if (!hist) { hist = (await this.loadChat(att)) || []; this._chatStore.set(att.key, hist); }
+      // conversation: memory -> disk (coalesced; don't cache empty [] so browsing
+      // items without chats never evicts active conversations from _chatStore)
+      const hist = await this._ensureChatLoaded(att, false);
       this.renderChatHistory(state, hist);
       this._renderBasket(state); // reflect comparison-basket state for this paper
       this.setStatus(state, "", "muted");
@@ -503,7 +512,8 @@ Object.assign(AIReader, {
     const state = this._bodyState.get(body);
     if (!state || !state.attachment) return;
     const key = state.attachment.key;
-    this._chatStore.set(key, []);
+    this._bumpChatEpoch(key);
+    this._chatStore.delete(key);
     this.saveChat(state.attachment, []).catch(() => {});
     this._histSummary.delete(key); this._readStore.delete(key); this._figStore.delete(key); // reset continuous context too
     state.live = null;
@@ -535,16 +545,18 @@ Object.assign(AIReader, {
   // run) as an assistant turn in the saved history so it reappears after a
   // restart and syncs across machines. `artifact` is carried verbatim through
   // the JSON-serialized history (local + synced note).
-  _persistArtifact(state, content, artifact) {
+  async _persistArtifact(state, content, artifact) {
     try {
-      const key = state.attachment && state.attachment.key;
+      const att = state && state.attachment;
+      const key = att && att.key;
       if (!key) return;
-      let hist = this._chatStore.get(key);
-      if (!hist) { hist = []; this._chatStore.set(key, hist); }
+      const ep = this._getChatEpoch(key);
+      const hist = await this._ensureChatLoaded(att, true);
+      if (this._getChatEpoch(key) !== ep) return; // cleared while loading
       const entry = { role: "assistant", content: content };
       if (artifact) entry.artifact = artifact;
       hist.push(entry);
-      this.saveChat(state.attachment, hist).catch(() => {});
+      this.saveChat(att, hist).catch(() => {});
     } catch (e) { this.log("persistArtifact: " + e); }
   },
   // Rebuild an artifact's "open" action from the persisted record (on reload).
@@ -688,12 +700,47 @@ Object.assign(AIReader, {
     return html;
   },
 
+  // Parse untrusted HTML in an inert DOMParser document first (so <img src>
+  // never fires a network request before sanitization in Zotero's privileged
+  // chrome window), sanitize it, then return a live XHTML container for insertion.
+  _parseSanitizedHTML(doc, html, isArtifact) {
+    const win = (doc && doc.defaultView) || (typeof Zotero !== "undefined" && Zotero.getMainWindow && Zotero.getMainWindow());
+    const DP = (win && win.DOMParser) || (typeof DOMParser === "function" ? DOMParser : null);
+    if (DP && doc && typeof doc.importNode === "function") {
+      try {
+        const parsed = new DP().parseFromString("<!DOCTYPE html><html><body>" + (html || "") + "</body></html>", "text/html");
+        const body = parsed && parsed.body;
+        if (body) {
+          if (isArtifact) this._sanitizeArtifact(body);
+          else this._sanitize(body);
+          const out = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
+          // NOTE: doc.importNode() CLONES without detaching from `body`, so
+          // iterate siblings (NEVER `while (body.firstChild)` → infinite OOM loop!).
+          for (let child = body.firstChild; child; child = child.nextSibling) {
+            out.appendChild(doc.importNode(child, true));
+          }
+          return out;
+        }
+      } catch (e) {}
+    }
+    const tmp = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
+    // On a real XML/XHTML document (e.g. Zotero's chrome window), never feed
+    // untrusted HTML into the XML fragment innerHTML parser (which throws on
+    // void tags like <br> and allows xmlns="...xul" injection). Degrade safely.
+    if (doc && doc.contentType && /xml/i.test(doc.contentType)) {
+      tmp.textContent = html || "";
+      return tmp;
+    }
+    tmp.innerHTML = html || "";
+    if (isArtifact) this._sanitizeArtifact(tmp);
+    else this._sanitize(tmp);
+    return tmp;
+  },
+
   renderRich(state, bubble, text, opts) {
     const doc = state.doc;
     const html = this._mathAndMarkdown(text);
-    const tmp = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
-    tmp.innerHTML = html;
-    this._sanitize(tmp);
+    const tmp = this._parseSanitizedHTML(doc, html, false);
     bubble.textContent = "";
     bubble.classList.add("aireader-rich");
     while (tmp.firstChild) bubble.appendChild(tmp.firstChild);
@@ -703,41 +750,143 @@ Object.assign(AIReader, {
     if (opts && opts.artifacts) { try { this._renderArtifacts(state, bubble); } catch (e) { this.log("artifacts: " + e); } }
   },
 
-  // Strip anything executable from model-produced HTML before insertion.
-  _sanitize(root) {
+  // Strict fragment-only URL check (used for SVG url("#id") & <use href="#id">).
+  _isFragmentRef(raw) {
+    return /^#[A-Za-z0-9_.:-]+$/.test(String(raw || "").trim());
+  },
+  // Protocol whitelist for URL-bearing attributes.
+  //   mode === "embed": auto-loaded subresources (src / poster / SVG <image href>)
+  //     → ONLY raster data:image/ URIs (blocks remote tracking/exfil in chrome).
+  //   mode === "nav": passive click links (<a href>)
+  //     → fragments, http(s), mailto, zotero (strips ASCII control chars first).
+  _isSafeUrl(raw, mode) {
+    const cleaned = String(raw || "").replace(/[\u0000-\u0020]+/g, "");
+    if (!cleaned) return true;
+    if (mode === "embed") {
+      return /^data:image\/(?:png|jpe?g|gif|webp);base64,/i.test(cleaned);
+    }
+    if (cleaned.startsWith("#")) return true;
+    return /^(?:https?:\/\/|mailto:|zotero:\/\/|data:image\/(?:png|jpe?g|gif|webp);base64,)/i.test(cleaned);
+  },
+
+  // Quote-aware CSS comment stripper: keeps quoted string tokens verbatim so
+  // `a:"/*"; background:url(evil); b:"*/"` can NEVER hide declarations inside
+  // fake comments. Returns null on unclosed quotes or CSS backslash escapes.
+  _stripCssCommentsSafe(raw) {
+    const s = String(raw || "");
+    if (/\\/.test(s)) return null; // reject CSS hex escapes like \75rl(...) / @\69mport
+    // Check quote balance across non-comment tokens
+    const out = s.replace(/("(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*')|\/\*[\s\S]*?\*\//g, (_m, str) => (str || ""));
+    // If a stray unclosed quote or unclosed `/*` remains, reject fail-closed.
+    const noQuoted = out.replace(/"[^"\r\n]*"|'[^'\r\n]*'/g, "");
+    if (/["']|\/\*/.test(noQuoted)) return null;
+    return out;
+  },
+
+  // Sanitize a CSS stylesheet or inline style value: quote-aware comment strip,
+  // reject backslash escapes / :host / position:fixed|sticky / @import /
+  // image-set(), and whitelist url(...) to strict `#fragment` references.
+  _sanitizeCssText(css) {
+    const s0 = this._stripCssCommentsSafe(css);
+    if (s0 == null) return "";
+    let s = s0;
+    s = s.replace(/@import[^;]*;?/gi, "");
+    s = s.replace(/:host(?:-context)?\b[^{]*\{[^}]*\}/gi, "");
+    s = s.replace(/position\s*:\s*(?:fixed|sticky)\b[^;}"']*/gi, "position:relative");
+    s = s.replace(/image-set\s*\([^)]*\)/gi, "none");
+    s = s.replace(/(?:expression\s*\(|javascript:|vbscript:)/gi, "none");
+    s = s.replace(/url\s*\(([^)]*)\)/gi, (_m, inner) => {
+      let v = String(inner || "").trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1).trim();
+      return this._isFragmentRef(v) ? ("url(" + JSON.stringify(v) + ")") : "none";
+    });
+    return s;
+  },
+
+  // Sanitize an inline `style="..."` attribute, returning the clean string to
+  // write back (or null to remove the attribute entirely).
+  _sanitizeInlineStyle(val) {
+    const s = this._stripCssCommentsSafe(val);
+    if (s == null) return null;
+    if (/(?:expression\s*\(|image-set\s*\(|javascript:|vbscript:|@import|:host\b|position\s*:\s*(?:fixed|sticky)\b)/i.test(s)) return null;
+    let bad = false;
+    const cleaned = s.replace(/url\s*\(([^)]*)\)/gi, (_m, inner) => {
+      let v = String(inner || "").trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1).trim();
+      if (!this._isFragmentRef(v)) { bad = true; return "none"; }
+      return "url(" + JSON.stringify(v) + ")";
+    });
+    return bad ? null : cleaned;
+  },
+
+  _sanitizeTree(root, keepStyle) {
     try {
-      root.querySelectorAll("script,style,iframe,object,embed,link,meta,base,form,input,button").forEach((n) => n.remove());
+      const badTags = (keepStyle ? "" : "style,") +
+        "script,iframe,object,embed,link,meta,base,form,input,button,textarea,select,foreignObject,set,animate,animateTransform,animateMotion,handler";
+      root.querySelectorAll(badTags).forEach((n) => n.remove());
+      if (keepStyle) {
+        root.querySelectorAll("style").forEach((st) => {
+          st.textContent = this._sanitizeCssText(st.textContent || "");
+        });
+      }
+      const EMBED_ATTRS = new Set(["src", "poster"]);
+      const LINK_ATTRS = new Set(["href", "xlink:href"]);
+      const BAD_ATTRS = new Set(["srcdoc", "srcset", "formaction", "action", "background", "dynsrc", "lowsrc", "ping"]);
+      const EMBED_TAGS = new Set(["image", "feimage", "img", "video", "audio", "source", "track"]);
+      const SVG_URL_ATTRS = new Set(["fill", "stroke", "filter", "mask", "clip-path", "marker-start", "marker-mid", "marker-end", "cursor"]);
       root.querySelectorAll("*").forEach((el) => {
+        const tag = String(el.localName || el.tagName || "").toLowerCase();
+        if (tag === "use") {
+          const ref = (el.getAttribute && (el.getAttribute("href") || el.getAttribute("xlink:href"))) || "";
+          if (!this._isFragmentRef(ref)) { el.remove(); return; }
+        }
         for (const a of Array.from(el.attributes)) {
           const n = a.name.toLowerCase();
-          if (n.startsWith("on")) el.removeAttribute(a.name);
-          if ((n === "href" || n === "src") && /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
+          if (n.startsWith("on") || BAD_ATTRS.has(n)) { el.removeAttribute(a.name); continue; }
+          if (EMBED_ATTRS.has(n)) {
+            if (!this._isSafeUrl(a.value, "embed")) el.removeAttribute(a.name);
+            continue;
+          }
+          if (LINK_ATTRS.has(n)) {
+            if (tag === "use") {
+              if (!this._isFragmentRef(a.value)) el.removeAttribute(a.name);
+            } else if (EMBED_TAGS.has(tag)) {
+              if (!this._isSafeUrl(a.value, "embed")) el.removeAttribute(a.name);
+            } else {
+              if (!this._isSafeUrl(a.value, "nav")) el.removeAttribute(a.name);
+            }
+            continue;
+          }
+          if (n === "style") {
+            const clean = this._sanitizeInlineStyle(a.value);
+            if (clean == null) el.removeAttribute(a.name);
+            else if (typeof el.setAttribute === "function") el.setAttribute(a.name, clean);
+            continue;
+          }
+          if (SVG_URL_ATTRS.has(n) || /(?:url|image-set)\s*\(/i.test(a.value || "")) {
+            const clean = this._sanitizeInlineStyle(a.value);
+            if (clean == null) el.removeAttribute(a.name);
+            else if (clean !== a.value && typeof el.setAttribute === "function") el.setAttribute(a.name, clean);
+          }
         }
       });
     } catch (e) {}
   },
 
+  // Strip anything executable from model-produced HTML before insertion.
+  _sanitize(root) { this._sanitizeTree(root, false); },
+
   // ---- model-drawn diagrams (svg / html) ----
   // Diagrams are rendered by injecting the model's SVG/HTML inline, after a
-  // diagram-sanitize pass (strips script/iframe/foreignObject/on*/javascript:
-  // but KEEPS <style> for fidelity). This is the same innerHTML path that renders
-  // Markdown, so it works where iframes don't: Zotero's privileged XUL-hosted
-  // panel renders neither a sandboxed srcdoc iframe nor a same-origin local-page
-  // iframe (both stayed blank), and injecting a <script> into the window is CSP-
-  // blocked — so a DOM-dependent lib like mermaid can't run here at all. We steer
-  // the model to SVG; a stray ```mermaid block degrades to readable source.
-  _sanitizeArtifact(root) {
-    try {
-      root.querySelectorAll("script,iframe,object,embed,link,meta,base,form,input,button,foreignObject").forEach((n) => n.remove());
-      root.querySelectorAll("*").forEach((el) => {
-        for (const a of Array.from(el.attributes)) {
-          const n = a.name.toLowerCase();
-          if (n.startsWith("on")) el.removeAttribute(a.name);
-          if ((n === "href" || n === "src" || n === "xlink:href") && /^\s*javascript:/i.test(a.value)) el.removeAttribute(a.name);
-        }
-      });
-    } catch (e) {}
-  },
+  // diagram-sanitize pass (strips script/iframe/foreignObject/on*/unsafe URLs
+  // but KEEPS sanitized <style> for SVG fidelity). This is the same path that
+  // renders Markdown, so it works where iframes don't: Zotero's privileged
+  // XUL-hosted panel renders neither a sandboxed srcdoc iframe nor a same-origin
+  // local-page iframe (both stayed blank), and injecting a <script> into the
+  // window is CSP-blocked — so a DOM-dependent lib like mermaid can't run here
+  // at all. We steer the model to SVG; a stray ```mermaid block degrades to
+  // readable source.
+  _sanitizeArtifact(root) { this._sanitizeTree(root, true); },
   // Replace ```svg / ```html fenced blocks with inline diagrams; a ```mermaid
   // block (which can't render here) shows readable, wrapping source instead.
   // Runs only on the FINAL render (not mid-stream).
@@ -760,9 +909,21 @@ Object.assign(AIReader, {
         if (kind === "mermaid") {
           wrap.appendChild(this._el(doc, "div", "aireader-artifact-src", src)); // readable source (no DOM-lib renderer available)
         } else {
-          wrap.innerHTML = src;
-          this._sanitizeArtifact(wrap); // strip executable bits, keep <style> for SVG fidelity
-          if (kind === "svg") { try { this._fitSvg(wrap); } catch (e) {} }
+          // Isolate diagram <style> inside a closed Shadow DOM nested inside a
+          // `contain:content; overflow:hidden; position:relative` wrapper so
+          // untrusted model CSS (including :host or position:fixed) can never
+          // escape into Zotero's top-level chrome window.
+          try { wrap.style.cssText = "contain:content;overflow:hidden;position:relative;"; } catch (e) {}
+          const host = this._el(doc, "div", "aireader-artifact-host");
+          wrap.appendChild(host);
+          let target = host;
+          let keepStyle = false;
+          if (typeof host.attachShadow === "function") {
+            try { target = host.attachShadow({ mode: "closed" }); keepStyle = true; } catch (e) { target = host; keepStyle = false; }
+          }
+          const parsedWrap = this._parseSanitizedHTML(doc, src, keepStyle);
+          while (parsedWrap.firstChild) target.appendChild(parsedWrap.firstChild);
+          if (kind === "svg") { try { this._fitSvg(target); } catch (e) {} }
         }
         pre.parentNode.replaceChild(wrap, pre);
       } catch (e) { this.log("artifact replace: " + e); }
@@ -1028,28 +1189,36 @@ Object.assign(AIReader, {
   // Render the figure's PDF region to a PNG and have a multimodal model read it.
   async explainFigure(state, block) {
     if (!this.requireKey(state)) return;
-    const key = state.attachment.key;
-    let hist = this._chatStore.get(key); if (!hist) { hist = []; this._chatStore.set(key, hist); }
+    const att = state && state.attachment;
+    const key = att && att.key;
+    if (!key) return;
+    const ep = this._getChatEpoch(key);
+    const hist = await this._ensureChatLoaded(att, true);
+    if (!state.attachment || state.attachment.key !== key) return; // panel switched while loading
     const label = "看图解释 p" + block.pageLabel;
     this.appendUserMsg(state, label);
     const { msg, bubble } = this.appendAssistantMsg(state);
     bubble.textContent = "正在渲染图像…";
     try {
-      const dataURI = await this.renderRegionDataURI(state.attachment, block);
+      const dataURI = await this.renderRegionDataURI(att, block);
       bubble.textContent = "正在识图…";
-      const idx = state.blocks.findIndex((b) => b.id === block.id);
-      const around = state.blocks.slice(Math.max(0, idx - 2), idx + 3).map((b) => b.text).join("\n");
+      const idx = (state.blocks || []).findIndex((b) => b.id === block.id);
+      const around = (state.blocks || []).slice(Math.max(0, idx - 2), idx + 3).map((b) => b.text).join("\n");
       const lang = this.getPref("language") || "中文";
       const prompt = "请结合论文语境解读这张" + this.figKind(block.type) + "（第" + block.pageLabel +
         "页）：它展示了什么、关键结论是什么。附近文字：\n" + around;
       const messages = this.buildVisionMessages(this._fmt(), lang, prompt, dataURI);
       const ans = await this.callLLM(messages);
-      bubble.textContent = "";
-      this.enhanceMessage(state, bubble, ans);
-      this.addAssistantActions(state, msg, ans, null);
-      hist.push({ role: "user", content: label });
-      hist.push({ role: "assistant", content: ans });
-      this.saveChat(state.attachment, hist).catch(() => {});
+      if (state.attachment && state.attachment.key === key) {
+        bubble.textContent = "";
+        this.enhanceMessage(state, bubble, ans);
+        this.addAssistantActions(state, msg, ans, null);
+      }
+      if (this._getChatEpoch(key) === ep) {
+        hist.push({ role: "user", content: label });
+        hist.push({ role: "assistant", content: ans });
+        this.saveChat(att, hist).catch(() => {});
+      }
     } catch (e) {
       bubble.textContent = "看图失败: " + e.message;
       this.log("explainFigure error: " + e);
@@ -1096,10 +1265,16 @@ Object.assign(AIReader, {
   buildVisionMessages(fmt, lang, prompt, dataURI) {
     const sys = { role: "system", content: "你是学术论文阅读助手，看图并用" + lang + "解读，简明准确。" };
     if (fmt === "anthropic") {
-      const b64 = dataURI.replace(/^data:image\/[a-z]+;base64,/, "");
-      return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image", source: { type: "base64", media_type: "image/png", data: b64 } }] }];
+      const m = /^data:(image\/[a-z.+-]+);base64,([\s\S]*)$/i.exec(dataURI || "");
+      const mediaType = m ? m[1] : "image/png";
+      const b64 = m ? m[2] : String(dataURI || "").replace(/^data:image\/[a-z.+-]+;base64,/i, "");
+      return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image", source: { type: "base64", media_type: mediaType, data: b64 } }] }];
     }
-    // chat / responses: OpenAI-style image_url
+    if (fmt === "responses") {
+      // OpenAI /responses uses input_text + input_image (image_url is a plain string).
+      return [sys, { role: "user", content: [{ type: "input_text", text: prompt }, { type: "input_image", image_url: dataURI }] }];
+    }
+    // chat: OpenAI /chat/completions image_url object
     return [sys, { role: "user", content: [{ type: "text", text: prompt }, { type: "image_url", image_url: { url: dataURI } }] }];
   },
 
@@ -1211,10 +1386,16 @@ Object.assign(AIReader, {
       stopEl.addEventListener("click", () => { popupCancel.v = true; stopEl.textContent = "停止中…"; });
 
       // Stream a producer into the result area with live feedback. The result is
-      // rendered as Markdown/KaTeX (same pipeline as the sidebar). Busy state is
-      // shown ONLY via the label text + result area (never the background), so it
-      // can't collide with hover styling.
-      const renderMD = (t) => { try { result.innerHTML = AIReader._mathAndMarkdown(t); } catch (e) { result.textContent = t; } };
+      // rendered as sanitized Markdown/KaTeX (same pipeline as the sidebar). Busy
+      // state is shown ONLY via the label text + result area (never the background),
+      // so it can't collide with hover styling.
+      const renderMD = (t) => {
+        try {
+          const tmp = AIReader._parseSanitizedHTML(doc, AIReader._mathAndMarkdown(t), false);
+          result.textContent = "";
+          while (tmp.firstChild) result.appendChild(tmp.firstChild);
+        } catch (e) { result.textContent = t; }
+      };
       const runStream = (btn, labelSpan, baseLabel, waitText, showActions, streamRun) => async () => {
         if (btn._busy) return; btn._busy = true; popupCancel.v = false;
         labelSpan.textContent = baseLabel + " · " + waitText + " ⏳";
@@ -1270,7 +1451,7 @@ Object.assign(AIReader, {
   quoteSelection(reader, text) {
     try {
       const att = Zotero.Items.get(reader.itemID); const key = att && att.key;
-      const state = key && this._panels.get(key);
+      const state = key && this._lruGet(this._panels, key);
       if (state && state.input && state.attachment && state.attachment.key === key) {
         const q = "关于这段原文：\n“" + text + "”\n\n我的问题是：";
         state.input.value = q;
@@ -1295,14 +1476,14 @@ Object.assign(AIReader, {
     const sel = anchor || message;
     let key = null;
     try { const att = Zotero.Items.get(reader.itemID); key = att && att.key; } catch (e) {}
-    const state = key && this._panels.get(key);
+    const state = key && this._lruGet(this._panels, key);
     if (state && state.attachment && state.attachment.key === key) { this._send(state, q, { broad: false }); return; }
     // headless fallback
     try {
       const att = Zotero.Items.get(reader.itemID);
-      let blocks = this._blockStore.get(key);
-      if (!blocks) { blocks = await this.extractBlocks(att.id); if (blocks) this._blockStore.set(key, blocks); }
-      let hist = this._chatStore.get(key); if (!hist) { hist = (await this.loadChat(att)) || []; this._chatStore.set(key, hist); }
+      let blocks = this._lruGet(this._blockStore, key);
+      if (!blocks) { blocks = await this.extractBlocks(att.id); if (blocks) this._lruSet(this._blockStore, key, blocks, 40); }
+      const hist = await this._ensureChatLoaded(att, true);
       hist.push({ role: "user", content: q });
       const ctx = blocks ? this.buildRetrievedContext(blocks, sel) : "";
       const messages = [{ role: "system", content: this.systemPrompt(ctx) }, ...hist.slice(-12)];
@@ -1322,11 +1503,11 @@ Object.assign(AIReader, {
     try { att = Zotero.Items.get(reader.itemID); key = att && att.key; } catch (e) {}
     let ctx = "";
     try {
-      let blocks = key && this._blockStore.get(key);
-      if (!blocks && att) { blocks = await this.extractBlocks(att.id); if (blocks && key) this._blockStore.set(key, blocks); }
+      let blocks = key && this._lruGet(this._blockStore, key);
+      if (!blocks && att) { blocks = await this.extractBlocks(att.id); if (blocks && key) this._lruSet(this._blockStore, key, blocks, 40); }
       if (blocks) ctx = this.buildRetrievedContext(blocks, text);
     } catch (e) { this.log("explain ctx error: " + e); }
-    const hist = (key && this._chatStore.get(key)) || [];
+    const hist = (key && this._lruGet(this._chatStore, key)) || [];
     const sys = "You explain excerpts from academic papers clearly and concisely in " + lang +
       ". 2-4 sentences. The paper context and prior conversation are BACKGROUND only — use them to stay consistent, but " +
       "answer by explaining the selected passage directly. Do NOT comment on, apologise for, or correct earlier messages, " +

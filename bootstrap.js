@@ -37,9 +37,34 @@ async function startup({ id, version, rootURI }) {
   await AIReader.registerAll();
 }
 
-function shutdown() {
+async function shutdown() {
   if (AIReader) {
-    AIReader.unregisterAll();
+    try {
+      const flush = Promise.resolve().then(() => AIReader.unregisterAll()).catch(() => {});
+      let setT = null, clrT = null;
+      try {
+        if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.importESModule === "function") {
+          const tmod = ChromeUtils.importESModule("resource://gre/modules/Timer.sys.mjs");
+          if (tmod && typeof tmod.setTimeout === "function") { setT = tmod.setTimeout; clrT = tmod.clearTimeout; }
+        }
+      } catch (e) {}
+      if (!setT && typeof setTimeout === "function") { setT = setTimeout; clrT = clearTimeout; }
+      if (!setT && typeof Zotero !== "undefined" && Zotero.getMainWindow) {
+        const win = Zotero.getMainWindow();
+        if (win && !win.closed && typeof win.setTimeout === "function") {
+          setT = win.setTimeout.bind(win);
+          clrT = win.clearTimeout ? win.clearTimeout.bind(win) : null;
+        }
+      }
+      if (setT) {
+        let timer = null;
+        const deadline = new Promise((r) => { try { timer = setT(r, 2000); } catch (e) { r(); } });
+        await Promise.race([flush, deadline]);
+        if (timer != null && clrT) { try { clrT(timer); } catch (e) {} }
+      } else {
+        await flush;
+      }
+    } catch (e) {}
     AIReader = undefined;
   }
 }
