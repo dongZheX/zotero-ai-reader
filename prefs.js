@@ -7,6 +7,10 @@ pref("extensions.zotero.aireader.temperature", ""); // empty = use the model's d
 pref("extensions.zotero.aireader.maxChars", 60000);
 pref("extensions.zotero.aireader.maxTokens", 0);
 pref("extensions.zotero.aireader.serperKey", "");
+// web_search backend: "serper" (default) or "keenable". Only an explicit "keenable" switches it;
+// a Keenable key on its own changes nothing. With "keenable" and no key, the keyless endpoint is used.
+pref("extensions.zotero.aireader.webSearchProvider", "serper");
+pref("extensions.zotero.aireader.keenableKey", "");
 pref("extensions.zotero.aireader.customPrompt", "");
 pref("extensions.zotero.aireader.skill", "deep-read");
 pref("extensions.zotero.aireader.maxParallelTools", 3);
