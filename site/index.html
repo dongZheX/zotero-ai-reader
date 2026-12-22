@@ -165,6 +165,27 @@
     </div>
   </div>
 
+  <!-- SHARE PAGE PREVIEW MODAL -->
+  <div class="modal-backdrop" id="modal-share" hidden>
+    <div class="modal wide" style="max-width:1120px;width:96vw;height:88vh;display:flex;flex-direction:column;overflow:hidden">
+      <div class="modal-head" style="gap:10px;flex-wrap:wrap">
+        <span>↗ <span class="zh-only">图文分享页预览（独立单文件 HTML）</span><span class="en-only">Illustrated Share Page Preview (Standalone HTML)</span></span>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+          <div class="swatches" id="share-theme-swatches" role="group" aria-label="Share theme">
+            <button class="swatch active" data-share-theme="journal" title="Journal"></button>
+            <button class="swatch" data-share-theme="modern" title="Modern"></button>
+            <button class="swatch" data-share-theme="swiss" title="Swiss"></button>
+            <button class="swatch" data-share-theme="dark" title="Dark"></button>
+          </div>
+          <button type="button" class="tb-btn" id="share-open-tab"><span class="zh-only">新窗口打开</span><span class="en-only">Open Tab</span></button>
+          <button type="button" class="tb-btn accent" id="share-download"><span class="zh-only">下载 HTML</span><span class="en-only">Download HTML</span></button>
+          <button type="button" class="pt-btn" data-close="modal-share">✕</button>
+        </div>
+      </div>
+      <iframe id="share-iframe" title="Share Page Preview" style="flex:1;width:100%;border:0;background:#fff"></iframe>
+    </div>
+  </div>
+
   <!-- DEMO VIDEO MODAL -->
   <div class="modal-backdrop" id="modal-video" hidden>
     <div class="modal wide">

@@ -156,10 +156,10 @@ html[data-lang="en"] .zh-only { display: none !important; }
 .swatches { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface-2); }
 .swatch { width: 14px; height: 14px; border-radius: 999px; border: 1.5px solid transparent; }
 .swatch.active { border-color: var(--crimson); transform: scale(1.1); }
-.swatch[data-set-theme="journal"] { background: #ede6d6; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
-.swatch[data-set-theme="modern"] { background: linear-gradient(135deg, #fff 45%, #2563eb 100%); box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
-.swatch[data-set-theme="swiss"] { background: linear-gradient(135deg, #0a0a0a 50%, #d12026 50%); }
-.swatch[data-set-theme="dark"] { background: #161a25; box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
+.swatch[data-set-theme="journal"], .swatch[data-share-theme="journal"] { background: #ede6d6; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.swatch[data-set-theme="modern"], .swatch[data-share-theme="modern"] { background: linear-gradient(135deg, #fff 45%, #2563eb 100%); box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.swatch[data-set-theme="swiss"], .swatch[data-share-theme="swiss"] { background: linear-gradient(135deg, #0a0a0a 50%, #d12026 50%); }
+.swatch[data-set-theme="dark"], .swatch[data-share-theme="dark"] { background: #161a25; box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
 
 /* ---- Full-Viewport Split Workbench ---- */
 .workbench {

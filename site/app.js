@@ -411,6 +411,126 @@ function renderRich(text) {
 }
 
 /* =========================================================================
+ * Instant Pre-Baked Boot (ernie5) + Background PDF.js Hydration
+ * ========================================================================= */
+const ERNIE_META = {
+  title: "ERNIE 5.0 Technical Report",
+  authors: ["Haifeng Wang", "Hua Wu", "Tian Wu", "Yu Sun", "Jing Liu", "Dian-Hai Yu", "ERNIE Team, Baidu"],
+  venue: "arXiv preprint",
+  year: "2026",
+  arxiv: "2602.04705",
+  url: "https://arxiv.org/abs/2602.04705",
+  pdfUrl: "assets/sample-ernie5.pdf",
+  tags: ["Unified Multimodal", "Autoregressive", "Ultra-Sparse MoE", "Elastic Training", "UM-RL / MISC"],
+  abstract: "We introduce ERNIE 5.0, a natively autoregressive foundation model designed for unified multimodal understanding and generation across text, image, video, and audio. All modalities are trained from scratch under a unified next-group-of-tokens prediction objective with an ultra-sparse MoE architecture and modality-agnostic expert routing. Within a single pre-training run, Elastic Training yields a family of sub-models spanning varying depths, expert capacities, and routing sparsity.",
+};
+
+async function bootErnieInstant() {
+  if (state.pdfDoc) { try { await state.pdfDoc.destroy(); } catch {} state.pdfDoc = null; }
+  if (state.observer) { state.observer.disconnect(); state.observer = null; }
+
+  state.docKey = "ernie5";
+  state.docTitle = ERNIE_META.title;
+  state.arxivId = ERNIE_META.arxiv;
+  state.pageViews.clear();
+  state.messages = [];
+  state.attachments = [];
+  state.searchHits = [];
+  state.searchIdx = -1;
+  state.annotations = loadAnnotations("ernie5");
+  $("#doc-title-bar").textContent = state.docTitle;
+  updateAnnoCount();
+
+  // 1. Load pre-baked index (blocks + rects + sections) — ~40KB gzip, instant UI!
+  const idx = await (await fetch("assets/ernie5-index.json")).json();
+  state.numPages = idx.numPages;
+  state.blocks = idx.blocks;
+  state.blockById = new Map(idx.blocks.map((b) => [b.id, b]));
+  state.sections = idx.sections;
+  $("#pg-total").textContent = `/ ${idx.numPages}`;
+  $("#pg-input").max = String(idx.numPages);
+  $("#pg-input").value = "1";
+  const totalChars = state.blocks.reduce((n, b) => n + b.text.length, 0);
+  $("#ctx-info").textContent = `${state.blocks.length} blocks · ${Math.round(totalChars / 1000)}k chars`;
+
+  // 2. Build all 36 lightweight shells + show pre-rendered page 1 WebP immediately!
+  const scroll = $("#pdf-scroll");
+  scroll.innerHTML = "";
+  const baseW = 595.28;
+  const availW = Math.max(320, scroll.clientWidth - 40);
+  state.scale = Math.min(1.45, Math.max(0.75, availW / baseW));
+  $("#zoom-label").textContent = `${Math.round(state.scale * 100)}%`;
+  const pageW = Math.floor(baseW * state.scale);
+  const pageH = Math.floor(pageW * (idx.pageAspect || 1.4151));
+
+  for (let i = 1; i <= idx.numPages; i++) {
+    const wrap = document.createElement("div");
+    wrap.className = "pdf-page-wrap";
+    wrap.dataset.page = String(i);
+    wrap.style.width = `${pageW}px`;
+    wrap.style.height = `${pageH}px`;
+
+    const canvas = document.createElement("canvas");
+    const textLayerEl = document.createElement("div");
+    textLayerEl.className = "textLayer";
+    textLayerEl.style.setProperty("--scale-factor", String(state.scale));
+    const hlLayer = document.createElement("div");
+    hlLayer.className = "hl-layer";
+    const tag = document.createElement("span");
+    tag.className = "pdf-page-tag";
+    tag.textContent = `p.${i}`;
+
+    let poster = null;
+    if (i === 1) {
+      poster = document.createElement("img");
+      poster.src = "assets/ernie5-p1.webp";
+      poster.alt = "ERNIE 5.0 Page 1";
+      Object.assign(poster.style, { position: "absolute", inset: "0", width: "100%", height: "100%", objectFit: "cover", zIndex: "1", pointerEvents: "none" });
+      wrap.appendChild(poster);
+    }
+    wrap.append(canvas, textLayerEl, hlLayer, tag);
+    bindCropOnPage(wrap, i);
+    scroll.appendChild(wrap);
+    state.pageViews.set(i, { wrap, canvas, textLayerEl, hlLayer, poster, pageObj: null, viewport: null, rendered: false });
+    paintPageHighlights(i);
+  }
+
+  // Sync page counter on scroll immediately
+  scroll.onscroll = () => {
+    const mid = scroll.scrollTop + 120;
+    for (const [pnum, pv] of state.pageViews) {
+      if (pv.wrap.offsetTop + pv.wrap.offsetHeight >= mid) {
+        $("#pg-input").value = String(pnum);
+        break;
+      }
+    }
+  };
+
+  // 3. Render interactive right sidebar IMMEDIATELY (zero waiting for 1.7MB PDF!)
+  renderWorkspace();
+
+  // 4. Stream & hydrate real PDF.js document silently in the background!
+  state.pdfPromise = (async () => {
+    const pdf = await pdfjsLib.getDocument({ url: "assets/sample-ernie5.pdf", rangeChunkSize: 65536 }).promise;
+    if (state.docKey !== "ernie5") { try { await pdf.destroy(); } catch {} return null; }
+    state.pdfDoc = pdf;
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const pv = state.pageViews.get(i);
+      if (pv) pv.pageObj = await pdf.getPage(i);
+    }
+    state.observer = new IntersectionObserver((entries) => {
+      for (const ent of entries) {
+        if (ent.isIntersecting) renderPage(Number(ent.target.dataset.page));
+      }
+    }, { root: scroll, rootMargin: "600px 0px" });
+    for (const pv of state.pageViews.values()) state.observer.observe(pv.wrap);
+    await renderPage(Number($("#pg-input").value) || 1);
+    if (pdf.numPages >= 2) renderPage(2);
+    return pdf;
+  })();
+}
+
+/* =========================================================================
  * Real PDF.js Loading, Coordinate Block Extraction & Outline Detection
  * ========================================================================= */
 async function loadPdfFromUrl(url, titleHint, docKey, arxivId = "") {
@@ -539,6 +659,10 @@ async function buildPageShells(pdf) {
 async function renderPage(pnum) {
   const pv = state.pageViews.get(pnum);
   if (!pv || pv.rendered || pv.rendering) return;
+  if (!pv.pageObj) {
+    if (state.pdfPromise) await state.pdfPromise;
+    if (!pv.pageObj) return;
+  }
   pv.rendering = true;
   try {
     const vp = pv.pageObj.getViewport({ scale: state.scale });
@@ -558,6 +682,7 @@ async function renderPage(pnum) {
       viewport: vp,
       transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
     }).promise;
+    if (pv.poster) { pv.poster.remove(); pv.poster = null; }
 
     // Text layer for genuine selection + search
     pv.textLayerEl.innerHTML = "";
@@ -1153,16 +1278,267 @@ function updateSendBtn() {
 }
 
 /* =========================================================================
- * Share HTML Exporter (Standalone 4-Theme Summary Page)
+ * Illustrated Share Page Generator (paper-craft style + 4 themes + Live Preview)
  * ========================================================================= */
-function exportShareHtml() {
-  const content = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(state.docTitle)} — AI Reader Notes</title><style>body{max-width:860px;margin:40px auto;padding:0 20px;font:15px/1.7 -apple-system,PingFang SC,sans-serif;background:#f7f4ec;color:#1b1a17}h1{font-family:Georgia,serif;font-size:28px;margin-bottom:8px}.meta{color:#666;font-size:13px;margin-bottom:24px;border-bottom:1px solid #ddd;padding-bottom:12px}.card{background:#fff;border:1px solid #e2ddd2;border-radius:8px;padding:14px 18px;margin:14px 0}.tag{font-family:monospace;font-size:11px;color:#2b6cb0;font-weight:700}</style></head><body><h1>${esc(state.docTitle)}</h1><div class="meta">${state.numPages} pages · ${state.annotations.length} annotations · Exported from AI Reader Web Workbench</div><h2>Annotations</h2>${state.annotations.map((a) => `<div class="card"><div class="tag">p.${a.page} · ${esc(a.cat)} (${esc(a.source)})</div><p>${esc(a.text)}</p></div>`).join("") || "<p>No annotations yet.</p>"}<h2>Conversation</h2>${state.messages.map((m) => `<div class="card"><div class="tag">${esc(m.role.toUpperCase())}</div><div style="white-space:pre-wrap">${esc(m.content)}</div></div>`).join("") || "<p>No chat messages yet.</p>"}</body></html>`;
-  const blob = new Blob([content], { type: "text/html;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `${(state.docTitle || "paper").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48)}-notes.html`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+let currentShareTheme = "journal";
+let currentShareHtml = "";
+let cachedFig1DataUrl = null;
+
+async function getFig1DataUrl() {
+  if (cachedFig1DataUrl) return cachedFig1DataUrl;
+  try {
+    const r = await fetch("assets/ernie5-fig1.webp");
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    cachedFig1DataUrl = await new Promise((res) => {
+      const fr = new FileReader();
+      fr.onload = () => res(fr.result);
+      fr.readAsDataURL(blob);
+    });
+    return cachedFig1DataUrl;
+  } catch { return null; }
+}
+
+function renderShareMarkdown(raw) {
+  let s = String(raw || "");
+  const svgs = [];
+  s = s.replace(/```svg\s*([\s\S]*?)```/gi, (_, code) => { svgs.push(sanitizeSvg(code)); return `%%SH_SVG_${svgs.length - 1}%%`; });
+  const maths = [];
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => { maths.push({ tex: m, display: true }); return `%%SH_MATH_${maths.length - 1}%%`; });
+  s = s.replace(/(^|[^\\$])\$([^\n$]+?)\$/g, (_, pre, m) => { maths.push({ tex: m, display: false }); return `${pre}%%SH_MATH_${maths.length - 1}%%`; });
+  s = s.replace(/\[\[(hl|note):(\d+)(?:\|([^\]]*))?\]\]/g, "");
+  s = s.replace(/\[B(\d+)(?:\s+p\d+)?\]/g, (_, bid) => {
+    const blk = state.blockById.get(Number(bid));
+    return `\`${blk ? `p.${blk.page}` : `B${bid}`}\``;
+  });
+  let html = window.marked ? window.marked.parse(s, { breaks: true, gfm: true }) : esc(s).replace(/\n/g, "<br>");
+  html = sanitizeHtml(html);
+  html = html.replace(/%%SH_MATH_(\d+)%%/g, (_, i) => {
+    const it = maths[Number(i)];
+    if (!it || !window.katex) return `<code>${esc(it?.tex || "")}</code>`;
+    try { return window.katex.renderToString(it.tex, { displayMode: it.display, throwOnError: false }); }
+    catch { return `<code>${esc(it.tex)}</code>`; }
+  });
+  html = html.replace(/%%SH_SVG_(\d+)%%/g, (_, i) => `<div class="svg-card">${svgs[Number(i)] || ""}</div>`);
+  return html;
+}
+
+function buildShareHtml(theme = "journal", fig1DataUrl = null) {
+  const isErnie = state.docKey === "ernie5";
+  const meta = isErnie ? ERNIE_META : { title: state.docTitle, authors: [], venue: "", year: "", arxiv: state.arxivId, url: state.arxivId ? `https://arxiv.org/abs/${state.arxivId}` : "", tags: [], abstract: "" };
+  const s2 = state.s2Cache.get(`lookup:${state.arxivId}`) || state.s2Cache.get(`lookup:${state.docTitle}`);
+  const citeTxt = s2?.citationCount != null ? `Cited by ${s2.citationCount}` : "";
+  const catColors = { contribution: "#b4690e", method: "#2b6cb0", result: "#2f6f4e", limitation: "#c22936", keyterm: "#6b4fa0", user: "#8b6914" };
+  const catLabels = { contribution: "核心贡献 · Contribution", method: "方法设计 · Method", result: "实验结果 · Result", limitation: "局限/未来 · Limitation", keyterm: "关键概念 · Term", user: "个人批注 · Note" };
+
+  const primaryMsg = state.messages.find((m) => m.role === "assistant")?.content || (isErnie ? hydrateAnchors(DEMO_SCRIPTS.summary.zh) : "");
+  const primaryHtml = primaryMsg ? renderShareMarkdown(primaryMsg) : `<p>当前尚未生成总结内容。</p>`;
+
+  const userFigs = state.messages.flatMap((m) => (m.images || []).map((src) => ({ src, cap: "用户框选图表" })));
+  const figs = [
+    ...(isErnie && fig1DataUrl ? [{ src: fig1DataUrl, cap: "Figure 1 · ERNIE 5.0 统一自回归全模态架构（原始论文 p.4 裁剪）" }] : []),
+    ...userFigs,
+  ];
+  const extraMsgs = state.messages.slice(1);
+
+  const toc = [
+    { id: "sec-summary", label: "01 精读总览" },
+    ...(figs.length ? [{ id: "sec-figs", label: "02 论文原图" }] : []),
+    ...(isErnie ? [{ id: "sec-matrix", label: "03 亮点与边界" }] : []),
+    { id: "sec-annos", label: `04 标注清单 (${state.annotations.length})` },
+    ...(extraMsgs.length ? [{ id: "sec-qa", label: `05 问答记录 (${extraMsgs.length})` }] : []),
+  ];
+
+  const katexCss = `<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" media="print" onload="this.media='all'"/>`;
+  return `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="${esc(theme)}">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+<title>${esc(meta.title)} · AI Reader 图文精读</title>
+${katexCss}
+<style>
+:root,html[data-theme="journal"]{--bg:#f6f3ec;--surface:#fff;--soft:#fbf9f4;--ink:#1b1a17;--ink2:#4a463e;--muted:#7b7568;--line:rgba(27,26,23,.12);--accent:#2b6cb0;--accent-soft:rgba(43,108,176,.11);--crimson:#c22936;--sage:#2f6f4e;--amber:#b4690e;--r:12px;--shadow:0 8px 28px -14px rgba(27,26,23,.18);--serif:'Iowan Old Style','New York','Songti SC',Georgia,serif}
+html[data-theme="modern"]{--bg:#f4f7fb;--surface:#fff;--soft:#f8fafd;--ink:#0f172a;--ink2:#475569;--muted:#64748b;--line:rgba(15,23,42,.10);--accent:#2563eb;--accent-soft:rgba(37,99,235,.10);--serif:-apple-system,'SF Pro Display','PingFang SC',sans-serif}
+html[data-theme="swiss"]{--bg:#f3f3f0;--surface:#fff;--soft:#fafaf7;--ink:#0a0a0a;--ink2:#333;--muted:#666;--line:#1a1a1a;--accent:#d12026;--accent-soft:rgba(209,32,38,.09);--r:2px;--shadow:none;--serif:'Helvetica Neue',-apple-system,'PingFang SC',sans-serif}
+html[data-theme="dark"]{--bg:#0b0e14;--surface:#131823;--soft:#181e2c;--ink:#f0efe9;--ink2:#abb3c4;--muted:#747e93;--line:rgba(255,255,255,.10);--accent:#60a5fa;--accent-soft:rgba(96,165,250,.16);--crimson:#f05a67;--sage:#34d399;--amber:#f59e0b;--shadow:0 12px 36px rgba(0,0,0,.55)}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','SF Pro Text',sans-serif}
+body{line-height:1.72;padding:24px 20px 64px;background:var(--bg);color:var(--ink)}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.layout{display:grid;grid-template-columns:216px minmax(0,1fr);gap:34px;max-width:1120px;margin:0 auto;align-items:start}
+.toc{position:sticky;top:24px;padding:14px 12px;background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow)}
+.toc .lbl{font-family:ui-monospace,monospace;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin-bottom:10px;display:block;padding-left:8px}
+.toc a{display:block;padding:6px 9px;border-radius:6px;font-size:13px;color:var(--ink2);border-left:2px solid transparent;margin-bottom:2px}
+.toc a.active,.toc a:hover{color:var(--accent);background:var(--accent-soft);border-left-color:var(--accent);text-decoration:none;font-weight:600}
+.theme-bar{display:flex;gap:5px;margin-top:14px;padding-top:10px;border-top:1px solid var(--line);padding-left:4px}
+.theme-bar button{width:18px;height:18px;border-radius:999px;border:1.5px solid rgba(0,0,0,.18);cursor:pointer}
+.theme-bar button.on{border-color:var(--crimson);transform:scale(1.12)}
+.content{min-width:0}
+.hero{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:30px 32px;box-shadow:var(--shadow);margin-bottom:22px;border-top:4px solid var(--accent)}
+.kicker{font-family:ui-monospace,monospace;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+.hero h1{font-family:var(--serif);font-size:clamp(26px,3.2vw,36px);line-height:1.18;letter-spacing:-.02em;margin-bottom:10px}
+.authors{font-size:13.5px;color:var(--ink2);margin-bottom:10px}
+.badges{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
+.badge{font-family:ui-monospace,monospace;font-size:11.5px;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--soft);color:var(--ink2)}
+.badge.link{background:var(--accent-soft);color:var(--accent);border-color:transparent;font-weight:600}
+.abstract{background:var(--soft);border-left:3px solid var(--accent);padding:13px 16px;border-radius:0 8px 8px 0;font-size:13.8px;color:var(--ink2);line-height:1.68}
+.abstract strong{display:block;font-family:ui-monospace,monospace;font-size:10.5px;letter-spacing:.08em;color:var(--muted);margin-bottom:4px;text-transform:uppercase}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.tag{font-size:11.5px;padding:2px 9px;border-radius:6px;background:var(--soft);border:1px solid var(--line);color:var(--ink2)}
+section.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:24px 28px;margin-bottom:20px;box-shadow:var(--shadow);scroll-margin-top:20px}
+section.card h2{font-family:var(--serif);font-size:21px;margin-bottom:14px;padding-bottom:8px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px}
+section.card h2 .n{font-family:ui-monospace,monospace;font-size:11px;padding:2px 7px;border-radius:4px;background:var(--ink);color:var(--bg)}
+.prose h3{font-size:16px;margin:14px 0 8px}
+.prose p{margin:8px 0;color:var(--ink2);font-size:14.6px}
+.prose ul,.prose ol{padding-left:20px;margin:8px 0}
+.prose li{margin:6px 0;font-size:14.5px;color:var(--ink2)}
+.prose strong{color:var(--ink)}
+.prose code{font-family:ui-monospace,monospace;font-size:12px;background:var(--accent-soft);color:var(--accent);padding:1px 6px;border-radius:999px;font-weight:600}
+.katex-display{overflow-x:auto;padding:12px;margin:14px 0;background:var(--soft);border:1px solid var(--line);border-radius:8px}
+.svg-card{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:16px;margin:14px 0;text-align:center}
+.svg-card svg{max-width:100%;height:auto}
+.fig-card{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0;text-align:center}
+.fig-card img{max-width:100%;height:auto;border-radius:6px;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+.fig-cap{font-size:12.5px;color:var(--muted);margin-top:10px}
+.split-2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.panel{border:1px solid var(--line);border-radius:8px;padding:14px 16px;background:var(--soft)}
+.panel.good{border-top:3px solid var(--sage)}
+.panel.warn{border-top:3px solid var(--crimson)}
+.panel h4{font-size:13.5px;margin-bottom:8px}
+.panel ul{padding-left:18px;font-size:13.6px;color:var(--ink2)}
+.panel li{margin:5px 0}
+.anno-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.anno-item{border:1px solid var(--line);border-left:4px solid var(--accent);border-radius:8px;padding:11px 14px;background:var(--soft);font-size:13.3px;color:var(--ink2)}
+.anno-top{display:flex;justify-content:space-between;font-family:ui-monospace,monospace;font-size:10.5px;font-weight:700;margin-bottom:5px}
+.qa-item{border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:10px;background:var(--soft)}
+.qa-role{font-family:ui-monospace,monospace;font-size:10.5px;font-weight:700;color:var(--accent);margin-bottom:5px;text-transform:uppercase}
+footer{text-align:center;color:var(--muted);font-size:12px;margin-top:20px}
+@media(max-width:860px){.layout{grid-template-columns:1fr}.toc{position:static}.split-2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="layout">
+  <nav class="toc">
+    <span class="lbl">目录 Contents</span>
+    ${toc.map((t, i) => `<a href="#${t.id}" class="${i === 0 ? "active" : ""}">${esc(t.label)}</a>`).join("")}
+    <div class="theme-bar" title="Switch Theme">
+      <button data-t="journal" style="background:#f2ece0" class="${theme === "journal" ? "on" : ""}"></button>
+      <button data-t="modern" style="background:#2563eb" class="${theme === "modern" ? "on" : ""}"></button>
+      <button data-t="swiss" style="background:#d12026" class="${theme === "swiss" ? "on" : ""}"></button>
+      <button data-t="dark" style="background:#131823" class="${theme === "dark" ? "on" : ""}"></button>
+    </div>
+  </nav>
+  <main class="content">
+    <header class="hero">
+      <div class="kicker">AI Reader · Paper-Craft Note · ${state.numPages} Pages</div>
+      <h1>${esc(meta.title)}</h1>
+      ${meta.authors?.length ? `<div class="authors">${meta.authors.map(esc).join(" · ")}</div>` : ""}
+      <div class="badges">
+        ${meta.venue || meta.year ? `<span class="badge">${esc([meta.venue, meta.year].filter(Boolean).join(" · "))}</span>` : ""}
+        ${meta.arxiv ? `<a class="badge link" href="https://arxiv.org/abs/${esc(meta.arxiv)}" target="_blank" rel="noopener">arXiv:${esc(meta.arxiv)} ↗</a>` : ""}
+        ${citeTxt ? `<span class="badge">${esc(citeTxt)}</span>` : ""}
+        <span class="badge">${state.annotations.length} Annotations</span>
+      </div>
+      ${meta.abstract ? `<div class="abstract"><strong>Abstract · 摘要</strong>${esc(meta.abstract)}</div>` : ""}
+      ${meta.tags?.length ? `<div class="tags">${meta.tags.map((g) => `<span class="tag">${esc(g)}</span>`).join("")}</div>` : ""}
+    </header>
+
+    <section class="card" id="sec-summary">
+      <h2><span class="n">01</span> 精读总览</h2>
+      <div class="prose">${primaryHtml}</div>
+    </section>
+
+    ${figs.length ? `<section class="card" id="sec-figs">
+      <h2><span class="n">02</span> 论文原图与图表摘录</h2>
+      ${figs.map((f) => `<figure class="fig-card"><img src="${f.src}" alt="${esc(f.cap)}"/><figcaption class="fig-cap">${esc(f.cap)}</figcaption></figure>`).join("")}
+    </section>` : ""}
+
+    ${isErnie ? `<section class="card" id="sec-matrix">
+      <h2><span class="n">03</span> 核心亮点与阅读边界</h2>
+      <div class="split-2">
+        <div class="panel good">
+          <h4>架构与训练亮点</h4>
+          <ul>
+            <li>统一 next-group-of-tokens 自回归覆盖文本 / 图像 / 视频 / 音频</li>
+            <li>模态无关超稀疏 MoE 路由，消除手工分模态专家切分</li>
+            <li>Elastic Training 单次预训练产出多尺寸子模型</li>
+            <li>UM-RL + MISC 抑制训练-推理失配</li>
+          </ul>
+        </div>
+        <div class="panel warn">
+          <h4>局限与审阅关注点</h4>
+          <ul>
+            <li>万亿参数 + 超稀疏 MoE 使 RL 开销与稳定性要求极高</li>
+            <li>部分评测采用内部评测框架，复现需核对具体口径</li>
+            <li>层级感知专家分配与自适应负载均衡仍为后续方向</li>
+          </ul>
+        </div>
+      </div>
+    </section>` : ""}
+
+    <section class="card" id="sec-annos">
+      <h2><span class="n">04</span> 标注清单（${state.annotations.length} 条）</h2>
+      ${state.annotations.length
+        ? `<div class="anno-grid">${state.annotations.map((a) => `<div class="anno-item" style="border-left-color:${catColors[a.cat] || "#2b6cb0"}"><div class="anno-top"><span style="color:${catColors[a.cat] || "#2b6cb0"}">${esc(catLabels[a.cat] || a.cat)}</span><span>p.${a.page}</span></div><div>${esc(a.text)}</div></div>`).join("")}</div>`
+        : `<p style="color:var(--muted);font-size:13.8px">尚未写入标注。返回工作台点击「⚡ 演示自动批注」或正文中的 <code>+ 高亮</code>，重新打开分享页即可自动收录。</p>`}
+    </section>
+
+    ${extraMsgs.length ? `<section class="card" id="sec-qa">
+      <h2><span class="n">05</span> 问答与推导记录</h2>
+      ${extraMsgs.map((m) => `<div class="qa-item"><div class="qa-role">${m.role === "user" ? "Question" : "AI Reader"}</div><div class="prose">${m.role === "user" ? esc(m.content) : renderShareMarkdown(m.content)}</div></div>`).join("")}
+    </section>` : ""}
+
+    <footer>Generated by <a href="https://github.com/dongZheX/zotero-ai-reader" target="_blank" rel="noopener">AI Reader for Zotero</a> · Single-file standalone HTML (4 switchable themes)</footer>
+  </main>
+</div>
+<script>
+(function(){
+  document.querySelectorAll('.theme-bar button').forEach(function(b){
+    b.onclick=function(){
+      document.documentElement.setAttribute('data-theme',b.dataset.t);
+      document.querySelectorAll('.theme-bar button').forEach(function(x){x.classList.toggle('on',x===b);});
+    };
+  });
+  var links=[].slice.call(document.querySelectorAll('.toc a[href^="#"]'));
+  var map={}; links.forEach(function(a){map[a.getAttribute('href').slice(1)]=a;});
+  if('IntersectionObserver' in window){
+    var io=new IntersectionObserver(function(es){
+      es.forEach(function(e){if(e.isIntersecting){links.forEach(function(l){l.classList.remove('active');});if(map[e.target.id])map[e.target.id].classList.add('active');}});
+    },{rootMargin:'-15% 0px -70% 0px'});
+    document.querySelectorAll('section.card[id]').forEach(function(s){io.observe(s);});
+  }
+})();
+</script>
+</body>
+</html>`;
+}
+
+async function openShareModal() {
+  currentShareTheme = state.theme || "journal";
+  const fig1 = state.docKey === "ernie5" ? await getFig1DataUrl() : null;
+  const render = () => {
+    currentShareHtml = buildShareHtml(currentShareTheme, fig1);
+    $("#share-iframe").srcdoc = currentShareHtml;
+    $$("[data-share-theme]").forEach((b) => b.classList.toggle("active", b.dataset.shareTheme === currentShareTheme));
+  };
+  render();
+  $$("[data-share-theme]").forEach((b) => b.onclick = () => { currentShareTheme = b.dataset.shareTheme; render(); });
+  $("#share-download").onclick = () => {
+    const blob = new Blob([currentShareHtml], { type: "text/html;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `${(state.docTitle || "paper").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48)}-share.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+  $("#share-open-tab").onclick = () => {
+    const blob = new Blob([currentShareHtml], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    window.open(url, "_blank", "noopener");
+    setTimeout(() => URL.revokeObjectURL(url), 15000);
+  };
+  $("#modal-share").hidden = false;
 }
 
 /* =========================================================================
@@ -1236,7 +1612,7 @@ function wireEvents() {
   };
 
   // Sources
-  $("#btn-sample-ernie").onclick = () => loadPdfFromUrl("assets/sample-ernie5.pdf", "ERNIE 5.0 Technical Report (arXiv:2602.04705)", "ernie5", "2602.04705");
+  $("#btn-sample-ernie").onclick = () => bootErnieInstant();
   $("#file-input").onchange = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -1352,7 +1728,7 @@ function wireEvents() {
     showBlockBrowser();
   };
   $("#btn-browse-blocks").onclick = showBlockBrowser;
-  $("#btn-export-share").onclick = exportShareHtml;
+  $("#btn-export-share").onclick = openShareModal;
   $("#btn-clear-chat").onclick = () => { state.messages = []; renderWorkspace(true); };
   $("#skill-select").onchange = (e) => { state.skill = e.target.value; renderSkills(); };
 
@@ -1390,6 +1766,6 @@ function wireEvents() {
   };
 }
 
-// Boot
+// Boot instantly from pre-baked ERNIE 5.0 index + p1 WebP poster!
 wireEvents();
-loadPdfFromUrl("assets/sample-ernie5.pdf", "ERNIE 5.0 Technical Report (arXiv:2602.04705)", "ernie5", "2602.04705");
+bootErnieInstant();
