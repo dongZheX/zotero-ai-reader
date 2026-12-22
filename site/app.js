@@ -99,6 +99,194 @@ const DEFAULT_CFG = {
 };
 
 /* =========================================================================
+ * Grounded Zero-Key Interactive Demo Scripts (exact ERNIE 5.0 [B<id>] blocks!)
+ * Every badge & highlight maps 1:1 to real extracted blocks in sample-ernie5.pdf.
+ * ========================================================================= */
+/* Semantic anchors resolved dynamically against live PDF.js state.blocks! */
+const BLOCK_ANCHORS = {
+  abs: { re: /natively autoregressive foundation model/i, fallback: 3 },
+  contrib: { re: /first production-scale realization/i, fallback: 5 },
+  moe: { re: /eliminates the need for heuristic modality/i, fallback: 17 },
+  elastic: { re: /focus on the Elastic Training/i, fallback: 104 },
+  rl: { re: /extended the unified verifier/i, fallback: 145 },
+  misc: { re: /Multi-granularity Importance Sampling Clipping/i, fallback: 173 },
+  eval: { re: /internal evaluation framework/i, fallback: 250 },
+  stem: { re: /MATH \(CoT\) and GPQA/i, fallback: 264 },
+  multi: { re: /MMMLU and IN-?\s*CLUDE/i, fallback: 274 },
+  disc: { re: /dissect two pivotal architectural/i, fallback: 328 },
+  future: { re: /layer-aware expert allocation/i, fallback: 362 },
+};
+
+function anchorId(name) {
+  const spec = BLOCK_ANCHORS[name];
+  if (!spec) return 1;
+  const hit = state.blocks.find((b) => spec.re.test(b.text));
+  return hit ? hit.id : spec.fallback;
+}
+
+function hydrateAnchors(tpl) {
+  return tpl
+    .replace(/\[A:([a-z]+)\]/g, (_, k) => `[B${anchorId(k)}]`)
+    .replace(/\[\[(hl|note):A:([a-z]+)(\|[^\]]*)?\]\]/g, (_, kind, k, note) => `[[${kind}:${anchorId(k)}${note || ""}]]`);
+}
+
+const DEMO_SCRIPTS = {
+  summary: {
+    zh: `### ERNIE 5.0 技术报告 · 结构化精读
+
+- **研究问题**：如何从零训练一个**原生全模态自回归**万亿参数基础模型，在同一骨架下同时支持文本、图像、视频与音频的理解与生成，并应对多档算力部署约束？ [A:abs] [A:contrib]
+- **核心架构**：采用统一 **next-group-of-tokens** 预测目标与**超稀疏 MoE** 骨干；路由条件仅依赖统一 token 表示而非模态 ID（**modality-agnostic expert routing**），让不同模态共享专家池并自发分化协作。 [A:moe]
+- **弹性预训练**：引入 **Elastic Training** 范式，在**单次预训练**中同时学出不同深度、专家容量与路由稀疏度的子模型家族，大幅降低多尺寸训练成本。 [A:elastic]
+- **统一强化学习（UM-RL）**：扩展统一验证器输出跨模态奖励 [A:rl]，并提出 **MISC**（多粒度重要性采样裁剪）抑制超稀疏 MoE 下 GRPO 的训练-推理失配。 [A:misc]
+- **主要结果**：在 MATH (CoT)、GPQA-Diamond、LiveCodeBench v6、CRUXEval [A:stem] 以及多语言基准 MMMLU、INCLUDE 上均展现出强泛化性能。 [A:multi]
+- **后续方向**：报告分析的路由行为与负载均衡特性为未来层级感知专家分配、自适应均衡与模态共享配置提供了设计原则。 [A:future]
+
+$$\\mathcal{L}_{\\text{unified}} = -\\sum_{t} \\log P_{\\theta}(g_t \\mid g_{<t}), \\quad \\text{shared ultra-sparse MoE}$$
+
+\`\`\`svg
+<svg viewBox="0 0 420 112" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,sans-serif">
+  <rect x="6" y="28" width="84" height="54" rx="7" fill="#eef4fb" stroke="#2b6cb0" stroke-width="1.4"/>
+  <text x="48" y="51" text-anchor="middle" font-size="11" font-weight="700" fill="#1b1a17">4 模态输入</text>
+  <text x="48" y="67" text-anchor="middle" font-size="9.5" fill="#4b473f">Text·Img·Vid·Aud</text>
+  <line x1="90" y1="55" x2="112" y2="55" stroke="#2b6cb0" stroke-width="1.6"/>
+  <rect x="114" y="18" width="110" height="74" rx="7" fill="#fef7e6" stroke="#d99b18" stroke-width="1.6"/>
+  <text x="169" y="42" text-anchor="middle" font-size="11" font-weight="700" fill="#1b1a17">超稀疏 MoE</text>
+  <text x="169" y="58" text-anchor="middle" font-size="9.5" fill="#4b473f">模态无关共享路由</text>
+  <text x="169" y="75" text-anchor="middle" font-size="9" font-family="monospace" fill="#b4690e">next-group-tokens</text>
+  <line x1="224" y1="55" x2="246" y2="55" stroke="#2b6cb0" stroke-width="1.6"/>
+  <rect x="248" y="28" width="80" height="54" rx="7" fill="#edf7f1" stroke="#2f6f4e" stroke-width="1.4"/>
+  <text x="288" y="51" text-anchor="middle" font-size="11" font-weight="700" fill="#1b1a17">弹性训练</text>
+  <text x="288" y="67" text-anchor="middle" font-size="9.5" fill="#4b473f">1 次→多子模型</text>
+  <line x1="328" y1="55" x2="348" y2="55" stroke="#2b6cb0" stroke-width="1.6"/>
+  <rect x="350" y="28" width="64" height="54" rx="7" fill="#f7eef6" stroke="#6b4fa0" stroke-width="1.4"/>
+  <text x="382" y="51" text-anchor="middle" font-size="11" font-weight="700" fill="#1b1a17">UM-RL</text>
+  <text x="382" y="67" text-anchor="middle" font-size="9.5" fill="#4b473f">MISC 稳定</text>
+</svg>
+\`\`\`
+
+一键写入标注：[[hl:A:abs]] [[note:A:moe|模态无关专家路由核心设计]] [[hl:A:elastic]] [[note:A:stem|STEM 与代码基准结果]]`,
+    en: `### ERNIE 5.0 Technical Report · Structured Summary
+
+- **Problem**: Train a **natively autoregressive**, trillion-parameter unified model from scratch for text, image, video, and audio understanding and generation under diverse compute budgets. [A:abs] [A:contrib]
+- **Architecture**: Uses a unified **next-group-of-tokens** objective on an **ultra-sparse MoE** backbone with **modality-agnostic expert routing** — routing depends on unified representations rather than modality IDs. [A:moe]
+- **Elastic Training**: Produces a family of sub-models with varying depths, expert capacities, and routing sparsity within a **single pre-training run**. [A:elastic]
+- **Post-Training (UM-RL)**: Extends a unified verifier for cross-modal rewards [A:rl] and introduces **MISC** to suppress training-inference mismatch on GRPO. [A:misc]
+- **Key Results**: Outperforms strong baselines on MATH (CoT), GPQA-Diamond, LiveCodeBench v6, CRUXEval [A:stem], and multilingual MMMLU / INCLUDE. [A:multi]
+- **Future Directions**: Routing and load-balancing analyses guide layer-aware expert allocation and adaptive balancing for future native multimodal models. [A:future]
+
+$$\\mathcal{L}_{\\text{unified}} = -\\sum_{t} \\log P_{\\theta}(g_t \\mid g_{<t}), \\quad \\text{shared ultra-sparse MoE}$$
+
+Apply native highlights: [[hl:A:abs]] [[note:A:moe|Modality-agnostic expert routing]] [[hl:A:elastic]] [[note:A:stem|STEM & coding results]]`,
+  },
+  tldr: {
+    zh: `1. **问题**：现有方案难以在单次训练下兼顾全模态理解/生成与多档部署算力约束。 [A:abs]\n2. **做法**：统一 next-group-of-tokens 自回归 + 模态无关超稀疏 MoE [A:moe] + 弹性预训练 [A:elastic] + MISC 稳定多模态 RL。 [A:misc]\n3. **结论**：公开披露的首个生产级万亿参数统一自回归全模态模型，在 STEM、代码与多语言基准上均取得强表现。 [A:contrib] [A:stem] [A:multi]`,
+    en: `1. **Problem**: Balancing unified multimodal understanding/generation with flexible deployment budgets in one training run. [A:abs]\n2. **Method**: Unified next-group-of-tokens MoE with modality-agnostic routing [A:moe], Elastic Training [A:elastic], and MISC-stabilized UM-RL. [A:misc]\n3. **Result**: Production-scale trillion-parameter unified autoregressive model achieving strong gains across STEM, coding, and multilingual benchmarks. [A:contrib] [A:stem] [A:multi]`,
+  },
+  contributions: {
+    zh: `### 核心贡献拆解\n\n1. **生产级万亿参数统一自回归全模态模型**：同时覆盖文本、图像、视频、音频的理解与生成。 [A:abs] [A:contrib]\n2. **模态无关超稀疏 MoE 路由**：去掉启发式按模态切分专家的设计，依赖统一表征动态共享与分化。 [A:moe]\n3. **Elastic Training（Once-For-All）**：单次预训练产出一组不同深度、容量与稀疏度的子模型。 [A:elastic]\n4. **UM-RL 与 MISC 裁剪**：扩展统一验证器，并抑制大规模 MoE 强化学习训练-推理失配。 [A:rl] [A:misc]\n\n[[hl:A:contrib]] [[hl:A:moe]] [[note:A:elastic|单次预训练产出多尺寸子模型]]`,
+    en: `### Core Contributions\n\n1. **Production-scale trillion-parameter unified autoregressive model** across text, image, video, and audio. [A:abs] [A:contrib]\n2. **Modality-agnostic ultra-sparse MoE routing** without heuristic modality-specific expert splits. [A:moe]\n3. **Elastic Training (Once-For-All)** yielding multiple sub-model sizes in one pre-training run. [A:elastic]\n4. **UM-RL & MISC** unifying cross-modal reward verification and stabilizing MoE RL. [A:rl] [A:misc]\n\n[[hl:A:contrib]] [[hl:A:moe]] [[note:A:elastic|Multiple sub-models from one run]]`,
+  },
+  method: {
+    zh: `### 核心方法拆解\n\n- **统一路由（Sec. 1–2）**：路由门控输入为统一 token 表征，不注入模态 ID，共享全部专家池，使不同模态自发学习分化与协同。 [A:moe]\n- **弹性预训练（Sec. 3.3）**：围绕深度、专家容量与路由稀疏度联合采样，让子模型共享权重并适应不同延迟/显存预算。 [A:elastic]\n- **后训练管线（Sec. 4）**：遵循 SFT + UM-RL 两阶段 [A:rl]；针对 GRPO 的训练-推理误差提出 **MISC** 多粒度重要性采样裁剪。 [A:misc]\n\n[[note:A:moe|核心路由机制]] [[note:A:misc|MISC 裁剪机制]]`,
+    en: `### Method Breakdown\n\n- **Unified Routing**: Gate conditioned on unified token representations rather than modality identifiers over a shared expert pool. [A:moe]\n- **Elastic Training (Sec. 3.3)**: Jointly trains varying depths, expert capacities, and sparsity levels inside one pre-training run. [A:elastic]\n- **Post-Training (Sec. 4)**: SFT + UM-RL [A:rl] with **MISC** multi-granularity importance sampling clipping on GRPO. [A:misc]\n\n[[note:A:moe|Modality-agnostic routing]] [[note:A:misc|MISC clipping]]`,
+  },
+  review: {
+    zh: `### 顶会审稿视角（演示示例）\n\n- **优点 (S1)**：从工程上跑通万亿参数统一自回归全模态架构，并公开了路由可视化与弹性训练经验分析。 [A:contrib] [A:disc]\n- **优点 (S2)**：UM-RL 中对训练-推理失配的 **MISC** 方案针对性明确。 [A:misc]\n- **关注点 (W1)**：部分评测依赖内部评测框架 [A:eval]，外部独立复现与公平对照仍需更多公开细节。\n- **关注点 (W2)**：模态无关路由虽然减少人工先验，但层级感知专家分配与更精细负载均衡仍留待后续探索。 [A:future]\n\n[[note:A:eval|留意内部评测口径说明]] [[hl:A:future]]`,
+    en: `### Peer Review Perspective (Demo)\n\n- **Strength (S1)**: Production-scale realization of a trillion-parameter unified autoregressive multimodal model with routing visualizations and elastic training analysis. [A:contrib] [A:disc]\n- **Strength (S2)**: **MISC** directly targets training-inference mismatch in ultra-sparse MoE RL. [A:misc]\n- **Weakness (W1)**: Evaluations rely partly on an internal evaluation framework [A:eval], complicating exact external reproduction.\n- **Weakness (W2)**: Layer-aware expert allocation and adaptive balancing remain open future directions. [A:future]\n\n[[note:A:eval|Internal eval framework note]] [[hl:A:future]]`,
+  },
+  limitations: {
+    zh: `### 局限、挑战与后续工作\n\n- **RL 算力与稀疏稳定性**：万亿级规模叠加超稀疏 MoE，使统一强化学习的计算开销与训练稳定性更具挑战。 [A:rl]\n- **训练-推理失配**：大规模 MoE 在 GRPO rollout 与更新间容易出现分布偏差，需借助 MISC 校正。 [A:misc]\n- **评测口径**：部分对比基于内部评测框架，阅读分数时需留意与外部公开榜的差异。 [A:eval]\n- **未来架构方向**：报告指出层级感知专家分配、自适应均衡与模态共享配置值得继续研究。 [A:future]\n\n[[hl:A:rl]] [[hl:A:future]]`,
+    en: `### Limitations & Future Directions\n\n- **RL Cost & Sparsity**: Trillion-parameter scale plus ultra-sparse MoE intensifies RL compute cost and stability challenges. [A:rl]\n- **Train-Inference Mismatch**: Addressed with MISC double-sided clipping on GRPO. [A:misc]\n- **Eval Framework**: Some benchmark comparisons run through an internal evaluation framework. [A:eval]\n- **Open Design Space**: Layer-aware allocation and adaptive load balancing remain promising future directions. [A:future]\n\n[[hl:A:rl]] [[hl:A:future]]`,
+  },
+  intuition: {
+    zh: `### 直觉类比（导师模式）\n\n把传统多模态模型想象成一家分科室的医院（文字去文字科、图片去图片科，经常各自忙闲不均）；**ERNIE 5.0** 更像**全能急诊中心**：所有模态统一排队（next-group-of-tokens），分诊台只看症状本身而不是贴“图文”标签（模态无关路由）。 [A:moe]\n\n而**弹性训练**就像一套**可伸缩乐高**：只搭一次大底座，就能按手头显卡大小随时拆出不同规格的“轻便版 / 满血版”上线。 [A:elastic]`,
+    en: `### Intuition (Tutor Mode)\n\nInstead of splitting specialists into separate siloed rooms (one for text, one for images), **ERNIE 5.0** runs a shared pool of experts where routing depends on the token's representation rather than its modality label. [A:moe]\n\n**Elastic Training** works like nesting builds from a single pre-training run: deploy a smaller sub-model on tight budgets or the full model when capacity permits. [A:elastic]`,
+  },
+  numbers: {
+    zh: `### 关键结果与指标位置\n\n- **参数量级**：公开披露的首个生产级**万亿参数（trillion-parameter）**统一自回归全模态模型。 [A:contrib]\n- **STEM 强项**：MATH (CoT) 与 GPQA-Diamond 持续优于强基线。 [A:stem]\n- **代码能力**：LiveCodeBench v6、CRUXEval 表现领先，MBPP+ 具竞争力。 [A:stem]\n- **多语言**：MMMLU 与 INCLUDE 显著超越基线。 [A:multi]\n- *提示：连接 API Key 后可继续针对表格数值自由追问。*`,
+    en: `### Key Highlights & Benchmark Locations\n\n- **Scale**: First publicly disclosed production-scale **trillion-parameter** unified autoregressive multimodal model. [A:contrib]\n- **STEM**: Consistently outperforms strong baselines on MATH (CoT) and GPQA-Diamond. [A:stem]\n- **Coding**: Strong results on LiveCodeBench v6, CRUXEval, and MBPP+. [A:stem]\n- **Multilingual**: Surpasses baselines on MMMLU and INCLUDE. [A:multi]`,
+  },
+};
+
+const DEMO_AGENT_STEPS = [
+  { anchor: "abs", cat: "contribution", zh: "研究目标：原生全模态自回归 + 弹性预训练", en: "Goal: native multimodal autoregressive + elastic training" },
+  { anchor: "contrib", cat: "contribution", zh: "核心贡献：万亿参数生产级统一全模态模型", en: "Contribution: trillion-parameter unified model" },
+  { anchor: "moe", cat: "method", zh: "关键方法：模态无关超稀疏 MoE 专家路由", en: "Method: modality-agnostic ultra-sparse MoE routing" },
+  { anchor: "elastic", cat: "method", zh: "关键方法：单次预训练产出多尺寸子模型", en: "Method: Elastic Training once-for-all" },
+  { anchor: "misc", cat: "method", zh: "RL 稳定性：MISC 多粒度重要性采样裁剪", en: "RL stability: MISC clipping on GRPO" },
+  { anchor: "stem", cat: "result", zh: "核心结果：MATH / GPQA / LiveCodeBench v6 强表现", en: "Results: strong STEM & coding benchmarks" },
+  { anchor: "future", cat: "limitation", zh: "后续方向：层级感知专家分配与自适应负载均衡", en: "Future: layer-aware allocation & balancing" },
+];
+
+function matchDemoScript(q) {
+  const s = (q || "").toLowerCase();
+  if (/三行|三句|tl;?dr|3-line|3 sentence/.test(s)) return "tldr";
+  if (/贡献|contribution/.test(s)) return "contributions";
+  if (/方法|架构|路由|method|architecture/.test(s)) return "method";
+  if (/评审|优点|缺点|review|strength|weakness|question/.test(s)) return "review";
+  if (/局限|缺陷|漏洞|不足|过度|limit|flaw|over-claim|risk/.test(s)) return "limitations";
+  if (/直觉|类比|背景|术语|intuition|glossary/.test(s)) return "intuition";
+  if (/数字|指标|结果|number|score|benchmark/.test(s)) return "numbers";
+  if (/总结|全文|summarize|summary|定位|清单|pass 1|pass 2|pass 3/.test(s)) return "summary";
+  return null;
+}
+
+async function streamDemoText(scriptKey, labelHint = "") {
+  if (state.streaming) return;
+  const entry = DEMO_SCRIPTS[scriptKey];
+  if (!entry) return;
+  const full = hydrateAnchors(state.lang === "zh" ? entry.zh : entry.en);
+  state.streaming = true;
+  updateSendBtn();
+  const bubble = appendStreamingBubble();
+  const tokens = full.match(/[\s\S]{1,18}/g) || [full];
+  let acc = "";
+  for (let i = 0; i < tokens.length; i++) {
+    acc += tokens[i];
+    if (i % 2 === 0 || i === tokens.length - 1) {
+      bubble.innerHTML = renderRich(acc);
+      bindBubbleClicks(bubble);
+      scrollChatBottom();
+    }
+    await new Promise((r) => setTimeout(r, 12));
+  }
+  const meta = document.createElement("div");
+  meta.className = "msg-meta";
+  meta.textContent = t(
+    `免 Key 演示响应${labelHint ? " · " + labelHint : ""}（基于 ERNIE 5.0 真实解析块）· 接 API Key 可自由提问`,
+    `Zero-key demo response (real ERNIE 5.0 blocks) · Connect API Key for live free-form Q&A`
+  );
+  bubble.closest(".msg").appendChild(meta);
+  state.messages.push({ role: "assistant", content: full });
+  state.streaming = false;
+  updateSendBtn();
+  scrollChatBottom();
+}
+
+async function runDemoAgent() {
+  if (state.streaming) return;
+  state.streaming = true;
+  updateSendBtn();
+  appendMsgEl("user", t("⚡ 通读并批注本文核心贡献、方法、结果与局限", "⚡ Read & annotate key contributions, methods, results, and limitations"));
+  appendToolLog("list_sections", {}, JSON.stringify(state.sections.slice(0, 12), null, 1));
+  scrollChatBottom();
+  await new Promise((r) => setTimeout(r, 340));
+  for (const st of DEMO_AGENT_STEPS) {
+    const bid = anchorId(st.anchor);
+    const blk = state.blockById.get(bid);
+    const reason = state.lang === "zh" ? st.zh : st.en;
+    const ok = addBlockAnnotation(bid, st.cat, reason, "ai");
+    appendToolLog("highlight", { id: bid, category: st.cat, reason }, JSON.stringify({ ok, blockId: bid, page: blk?.page || null }));
+    jumpToBlock(bid);
+    scrollChatBottom();
+    await new Promise((r) => setTimeout(r, 420));
+  }
+  state.streaming = false;
+  updateSendBtn();
+  await streamDemoText("contributions", t("通读批注完成（7 条）", "Auto-Annotate done (7)"));
+}
+
+/* =========================================================================
  * State
  * ========================================================================= */
 const state = {
@@ -972,7 +1160,33 @@ function hasKey() {
 async function sendMessage(rawText) {
   const txt = (rawText ?? $("#chat-input").value).trim();
   if (!txt || state.streaming) return;
-  if (!hasKey()) { openSettings(); return; }
+
+  if (!hasKey()) {
+    if (state.docKey === "ernie5") {
+      $("#chat-input").value = "";
+      appendMsgEl("user", txt);
+      if (/references|参考文献/.test(txt)) return handleLiveAction("s2-refs");
+      if (/related_papers|后续|引用/.test(txt)) return handleLiveAction("s2-cites");
+      const key = matchDemoScript(txt);
+      if (key) return streamDemoText(key);
+      const b = appendStreamingBubble();
+      b.innerHTML = `<p>${t(
+        "当前为<strong>免 Key 演示模式</strong>——可直接点击下面任意预置问题（基于 ERNIE 5.0 真实 PDF 块即时流式演示），或免费查 Semantic Scholar；想对任意自定义问题自由对话，点右上「连接 API」填自己的 Key 即可。",
+        "You're in <strong>zero-key demo mode</strong> — try any pre-grounded ERNIE 5.0 topic below, query Semantic Scholar live, or connect your own API Key for free-form Q&A."
+      )}</p><div class="live-actions" style="margin-top:8px">
+        <button class="live-btn" type="button" data-d="summary">${t("总结全文", "Summarize")}</button>
+        <button class="live-btn" type="button" data-d="contributions">${t("核心贡献", "Contributions")}</button>
+        <button class="live-btn" type="button" data-d="method">${t("方法拆解", "Method")}</button>
+        <button class="live-btn" type="button" data-d="review">${t("评审视角", "Review")}</button>
+        <button class="live-btn connect" type="button" data-d="connect">⚙ ${t("连接 API Key 自由提问", "Connect API Key")}</button>
+      </div>`;
+      b.querySelectorAll("[data-d]").forEach((btn) => btn.onclick = () => btn.dataset.d === "connect" ? openSettings() : streamDemoText(btn.dataset.d));
+      scrollChatBottom();
+      return;
+    }
+    openSettings();
+    return;
+  }
 
   const imgs = state.attachments.filter((a) => a.type === "image").map((a) => a.dataUrl);
   const quotes = state.attachments.filter((a) => a.type === "quote").map((a) => `> [p${a.page}] ${a.text}`).join("\n");
@@ -1045,7 +1259,7 @@ async function sendMessage(rawText) {
 /* =========================================================================
  * UI Rendering (Workspace, Messages, Skills, Chips, Modals)
  * ========================================================================= */
-function renderWorkspace() {
+function renderWorkspace(skipAutoDemo = false) {
   const box = $("#ai-messages");
   box.innerHTML = "";
   const totalChars = state.blocks.reduce((n, b) => n + b.text.length, 0);
@@ -1059,7 +1273,9 @@ function renderWorkspace() {
     <p class="welcome-sub">${
       hasKey()
         ? t(`已连接真实模型 <code>${esc(state.cfg.model)}</code>。点击下方快捷按钮或直接提问，所有回答实时流式生成并映射 PDF 坐标。`, `Connected to live model <code>${esc(state.cfg.model)}</code>. Ask anything or click a quick chip for real streaming answers & coordinate citations.`)
-        : t("当前为<strong>零伪造真实工作台</strong>（未配置 API Key）。你可以立刻使用 PDF.js 阅读、划词、搜索、提取坐标块，以及免 Key 直连 <strong>Semantic Scholar</strong> 查文献；配置自己的 Key 后解锁真实 AI 流式精读与自动批注。", "<strong>100% live workbench</strong> (no API key yet). Read, select, search, browse real coordinate blocks, and query <strong>Semantic Scholar</strong> live with zero key. Add your own key for live LLM streaming & auto-annotation.")
+        : state.docKey === "ernie5"
+          ? t("<strong>免 Key 即玩 · 真实 PDF + 真实坐标溯源：</strong>点击「总结全文」「⚡ 通读批注 Agent」或任意页码徽标即可立刻体验（无需 API Key）；右上 <strong>连接 API</strong> 可切换为你自己的模型自由对话。", "<strong>Zero-key live demo:</strong> Click Summarize, ⚡ Auto-Annotate, or any citation badge right now against the real 36-page ERNIE 5.0 PDF. Add your own API Key anytime for free-form Q&A.")
+          : t("已载入你的 PDF（共提取真实坐标块）。点下方按钮可免 Key 查 Semantic Scholar 或浏览坐标块；配置自己的 API Key 后解锁 AI 流式精读。", "PDF loaded with real coordinate blocks. Query Semantic Scholar or browse blocks with zero key; add your own API Key for live AI chat.")
     }</p>
     <div class="pdf-stat-grid">
       <div class="pdf-stat"><div class="k">Pages</div><div class="v">${state.numPages}</div></div>
@@ -1067,22 +1283,40 @@ function renderWorkspace() {
       <div class="pdf-stat"><div class="k">Chars</div><div class="v">${Math.round(totalChars / 1000)}k</div></div>
     </div>
     <div class="live-actions">
+      ${state.docKey === "ernie5" && !hasKey() ? `<button class="live-btn connect" type="button" data-live="demo-summary">✨ ${t("演示精读总结", "Demo Summary")}</button><button class="live-btn" type="button" data-live="demo-agent">⚡ ${t("演示自动批注", "Demo Agent")}</button>` : ""}
       <button class="live-btn" type="button" data-live="s2-info">📚 ${t("论文信息 (S2)", "Metadata (S2)")}</button>
       <button class="live-btn" type="button" data-live="s2-refs">🔗 ${t("参考文献", "References")}</button>
       <button class="live-btn" type="button" data-live="s2-cites">↗ ${t("后续引用", "Citations")}</button>
       <button class="live-btn" type="button" data-live="blocks">📑 ${t("浏览坐标块", "Browse Blocks")}</button>
-      ${hasKey() ? "" : `<button class="live-btn connect" type="button" data-live="connect">⚙ ${t("连接 API Key 开始真聊", "Connect API Key")}</button>`}
+      ${hasKey() ? "" : `<button class="live-btn" type="button" data-live="connect">⚙ ${t("接 API Key 自由聊", "Connect Key")}</button>`}
     </div>
   `;
   box.appendChild(w);
   w.querySelectorAll("[data-live]").forEach((b) => b.onclick = () => handleLiveAction(b.dataset.live));
   renderSkills();
   updateApiButton();
+  if (!skipAutoDemo && state.docKey === "ernie5" && !hasKey() && !state.messages.length) {
+    const pre = appendStreamingBubble();
+    const entry = DEMO_SCRIPTS.summary;
+    const full = hydrateAnchors(state.lang === "zh" ? entry.zh : entry.en);
+    pre.innerHTML = renderRich(full);
+    bindBubbleClicks(pre);
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    meta.textContent = t(
+      "免 Key 演示 · 基于 ERNIE 5.0 真实 PDF 坐标块（点 p1/p3/p9 跳页，点 +高亮 写标注）· 接 API Key 可自由提问",
+      "Zero-key demo · Real ERNIE 5.0 PDF blocks (click p1/p3/p9 to jump, +Highlight to annotate) · Connect Key for live chat"
+    );
+    pre.closest(".msg").appendChild(meta);
+    state.messages.push({ role: "assistant", content: full });
+  }
 }
 
 async function handleLiveAction(kind) {
   if (kind === "connect") return openSettings();
   if (kind === "blocks") return showBlockBrowser();
+  if (kind === "demo-summary") return streamDemoText("summary", t("精读总结", "Summary"));
+  if (kind === "demo-agent") return runDemoAgent();
   const bubble = appendStreamingBubble();
   bubble.innerHTML = `<span style="color:var(--ink-3)">Querying Semantic Scholar live API…</span>`;
   scrollChatBottom();
@@ -1496,10 +1730,13 @@ function wireEvents() {
   });
 
   // AI Sidebar Actions
-  $("#btn-run-agent").onclick = () => sendMessage(t("请调用 list_sections 与 read_section 依次通读本文关键章节，并用 highlight 工具对核心贡献(contribution)、关键方法(method)、主要实验结果(result)、局限(limitation)写入 5–8 条简洁批注，最后汇总报告。", "Use list_sections and read_section to read key sections, call highlight for 5–8 important passages (contribution, method, result, limitation), then summarize."));
+  $("#btn-run-agent").onclick = () => {
+    if (!hasKey() && state.docKey === "ernie5") return runDemoAgent();
+    sendMessage(t("请调用 list_sections 与 read_section 依次通读本文关键章节，并用 highlight 工具对核心贡献(contribution)、关键方法(method)、主要实验结果(result)、局限(limitation)写入 5–8 条简洁批注，最后汇总报告。", "Use list_sections and read_section to read key sections, call highlight for 5–8 important passages (contribution, method, result, limitation), then summarize."));
+  };
   $("#btn-browse-blocks").onclick = showBlockBrowser;
   $("#btn-export-share").onclick = exportShareHtml;
-  $("#btn-clear-chat").onclick = () => { state.messages = []; renderWorkspace(); };
+  $("#btn-clear-chat").onclick = () => { state.messages = []; renderWorkspace(true); };
   $("#skill-select").onchange = (e) => { state.skill = e.target.value; renderSkills(); };
 
   $("#btn-send").onclick = () => {
