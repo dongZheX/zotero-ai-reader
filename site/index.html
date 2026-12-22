@@ -4,13 +4,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="assets/ai96.png" />
-  <title>AI Reader — Browser-Native PDF.js Paper Reading Workbench</title>
+  <title>AI Reader for Zotero — 开源插件项目主页与交互 Demo</title>
   <meta name="description" content="Interactive zero-key browser demo for AI Reader for Zotero: explore a real 36-page ERNIE 5.0 PDF (or open any local PDF / arXiv paper) with PDF.js, click-to-source coordinate citations, live Semantic Scholar lookup, and interactive Auto-Annotate Agent." />
   <link rel="stylesheet" href="assets/vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="app.css" />
 </head>
 <body>
-  <!-- TOP APP BAR -->
+  <!-- STICKY PROJECT HOMEPAGE NAVBAR -->
   <header class="topbar">
     <div class="tb-left">
       <a class="brand" href="https://github.com/dongZheX/zotero-ai-reader" target="_blank" rel="noopener">
@@ -20,29 +20,19 @@
             <circle cx="16.3" cy="4.2" r="1.45" fill="#ffd447"/>
           </svg>
         </span>
-        <span>AI Reader</span>
+        <span>AI Reader for Zotero</span>
         <span class="brand-ver">v0.10.1</span>
       </a>
+      <a class="back-home" href="https://dongzhex.github.io/">← dongzhex.github.io</a>
     </div>
 
-    <div class="tb-center">
-      <button class="tb-btn" id="btn-sample-ernie" type="button" title="Load ERNIE 5.0 Technical Report (CC-BY 4.0)">
-        <span>ERNIE 5.0</span>
-      </button>
-      <label class="tb-btn" style="cursor:pointer">
-        <span class="zh-only">打开本地 PDF</span><span class="en-only">Open PDF</span>
-        <input id="file-input" type="file" accept="application/pdf" hidden />
-      </label>
-      <form class="arxiv-form" id="arxiv-form">
-        <input id="arxiv-input" type="text" placeholder="arXiv ID (1706.03762)" />
-        <button type="submit"><span class="zh-only">加载</span><span class="en-only">Load</span></button>
-      </form>
-    </div>
+    <nav class="nav-anchors">
+      <a href="#live-demo"><span class="zh-only">交互 Demo</span><span class="en-only">Live Demo</span></a>
+      <a href="#highlights"><span class="zh-only">核心亮点</span><span class="en-only">Highlights</span></a>
+      <a href="#install"><span class="zh-only">安装插件</span><span class="en-only">Install</span></a>
+    </nav>
 
     <div class="tb-right">
-      <button class="tb-btn" id="btn-video" type="button">
-        <span>▶</span><span class="zh-only">实机视频</span><span class="en-only">Video</span>
-      </button>
       <div class="swatches" role="group" aria-label="Theme">
         <button class="swatch active" data-set-theme="journal" title="Journal"></button>
         <button class="swatch" data-set-theme="modern" title="Modern"></button>
@@ -50,14 +40,79 @@
         <button class="swatch" data-set-theme="dark" title="Dark"></button>
       </div>
       <button class="tb-btn" id="lang-toggle" type="button">EN</button>
+      <a class="tb-btn" href="https://github.com/dongZheX/zotero-ai-reader" target="_blank" rel="noopener">GitHub ↗</a>
       <a class="tb-btn primary" href="https://github.com/dongZheX/zotero-ai-reader/releases/download/v0.10.1/ai-reader.xpi">
         <span class="zh-only">下载 .xpi</span><span class="en-only">.xpi</span>
       </a>
     </div>
   </header>
 
-  <!-- FULL-VIEWPORT WORKBENCH -->
-  <main class="workbench" id="workbench">
+  <!-- COMPACT PROJECT SHOWCASE HERO -->
+  <section class="hero-wrap">
+    <div>
+      <div class="hero-eyebrow">
+        <span class="hero-pill crimson"><span class="zh-only">Zotero 7 · 8 · 10 · 11 开源插件</span><span class="en-only">Zotero 7–11 Open-Source Plugin</span></span>
+        <span class="hero-pill accent"><span class="zh-only">项目主页 · Showcase</span><span class="en-only">Project Homepage · Showcase</span></span>
+        <span class="hero-pill">Apache-2.0</span>
+      </div>
+      <h1 class="hero-title">
+        <span class="zh-only">AI Reader for Zotero · 每句回答都能<span>点回 PDF 原文</span></span>
+        <span class="en-only">AI Reader for Zotero — Answers that <span>jump back to the PDF</span></span>
+      </h1>
+      <p class="hero-sub">
+        <span class="zh-only">嵌在 Zotero 条目面板侧栏里的论文精读插件：块坐标溯源跳页高亮、一键写入原生 <code>AI</code> 标注、通读批注 Agent、8 种阅读技能与 <code>paper-craft</code> 图文分享页。</span>
+        <span class="en-only">An AI paper-reading plugin living inside Zotero's item pane: coordinate-mapped page citations, native <code>AI</code> highlights/notes, Read &amp; Annotate Agent, 8 reading skills, and illustrated HTML share pages.</span>
+      </p>
+      <div class="hero-ctas">
+        <a class="hero-btn primary" href="https://github.com/dongZheX/zotero-ai-reader/releases/download/v0.10.1/ai-reader.xpi">
+          <span class="zh-only">下载 ai-reader.xpi</span><span class="en-only">Download .xpi</span>
+          <span class="ver">v0.10.1 · 445 KB</span>
+        </a>
+        <button class="hero-btn" id="btn-video" type="button">▶ <span class="zh-only">观看 Zotero 实机视频</span><span class="en-only">Watch Real Video</span></button>
+        <a class="hero-btn" href="https://github.com/dongZheX/zotero-ai-reader" target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="hero-btn" href="https://github.com/dongZheX/obsidian-ai-reader" target="_blank" rel="noopener"><span class="zh-only">Obsidian 版 ↗</span><span class="en-only">Obsidian Edition ↗</span></a>
+      </div>
+    </div>
+
+    <div class="demo-callout-card">
+      <div class="dc-kicker"><span class="status-dot live"></span><span class="zh-only">↓ 下方为网页交互 Demo（免配置即玩）</span><span class="en-only">↓ Live Interactive Demo Below</span></div>
+      <div>
+        <span class="zh-only">这不是在线 SaaS，而是插件的<strong>浏览器交互展示窗</strong>（预置 36 页 ERNIE 5.0 真 PDF）：</span>
+        <span class="en-only">Not a standalone SaaS — this is an <strong>interactive showcase stage</strong> preloaded with the real 36-page ERNIE 5.0 PDF:</span>
+      </div>
+      <ul>
+        <li><span class="zh-only">点右侧 <code>p1/p3/p9</code> 徽标 → 真实跳页高亮</span><span class="en-only">Click <code>p1/p3/p9</code> badges → exact PDF jump</span></li>
+        <li><span class="zh-only">点 <code>⚡ 演示自动批注</code> → 跨页写入 7 条标注</span><span class="en-only">Click <code>⚡ Demo Agent</code> → 7 live highlights</span></li>
+        <li><span class="zh-only">点 <code>↗ 分享页</code> → 预览 4 主题图文 HTML</span><span class="en-only">Click <code>↗ Share HTML</code> → 4-theme note preview</span></li>
+      </ul>
+    </div>
+  </section>
+
+  <!-- FRAMED LIVE INTERACTIVE DEMO STAGE -->
+  <div class="stage-outer" id="live-demo">
+    <div class="demo-stage">
+      <div class="stage-chrome">
+        <div class="stage-chrome-left">
+          <span class="chrome-dots"><i></i><i></i><i></i></span>
+          <span class="stage-label">Zotero Reader · Interactive Web Showcase</span>
+          <span class="stage-badge"><span class="zh-only">免配置 · 实时 PDF.js</span><span class="en-only">Zero-Config · Live PDF.js</span></span>
+        </div>
+        <div class="stage-controls">
+          <button class="tb-btn" id="btn-sample-ernie" type="button" title="Reload ERNIE 5.0 Technical Report (CC-BY 4.0)">
+            <span>ERNIE 5.0</span>
+          </button>
+          <label class="tb-btn" style="cursor:pointer">
+            <span class="zh-only">打开本地 PDF</span><span class="en-only">Open PDF</span>
+            <input id="file-input" type="file" accept="application/pdf" hidden />
+          </label>
+          <form class="arxiv-form" id="arxiv-form">
+            <input id="arxiv-input" type="text" placeholder="arXiv ID (1706.03762)" />
+            <button type="submit"><span class="zh-only">加载</span><span class="en-only">Load</span></button>
+          </form>
+        </div>
+      </div>
+
+      <main class="workbench" id="workbench">
     <!-- LEFT: REAL PDF.JS VIEWER -->
     <section class="pdf-column" id="pdf-column">
       <div class="pdf-toolbar">
@@ -140,7 +195,65 @@
         </div>
       </div>
     </aside>
-  </main>
+      </main>
+    </div>
+  </div>
+
+  <!-- HIGHLIGHTS -->
+  <section class="info-section" id="highlights">
+    <h2><span class="num">01</span> <span class="zh-only">完整 Zotero 插件核心亮点</span><span class="en-only">Full Zotero Plugin Highlights</span></h2>
+    <div class="info-grid-3">
+      <div class="info-card">
+        <span class="ic-tag">Click-to-Source · Zotero 10+</span>
+        <h3><span class="zh-only">块坐标精确溯源</span><span class="en-only">Coordinate-Mapped Citations</span></h3>
+        <p><span class="zh-only">读取 Zotero 结构化文本块（页码+坐标），每句回答附带 <code>[p页码]</code> 徽标，一点跳回对应 PDF 段落并短暂高亮；网页快照/HTML 回退全文搜索定位。</span><span class="en-only">Uses Zotero's structured text blocks so claims carry clickable page badges that highlight the exact PDF paragraph; snapshots fall back to full-text search.</span></p>
+      </div>
+      <div class="info-card">
+        <span class="ic-tag">Native Annotations · Agent</span>
+        <h3><span class="zh-only">可控原生批注与通读 Agent</span><span class="en-only">Safe Native Annotations</span></h3>
+        <p><span class="zh-only">不点绝不改动文库；点一下才写入带 <code>AI</code> 标签的原生高亮/批注，支持一键通读五类打标、去重幂等与随时一键撤销。</span><span class="en-only">Nothing touches your library until you approve it. Includes a full-paper Read &amp; Annotate Agent with de-duplication and one-click undo.</span></p>
+      </div>
+      <div class="info-card">
+        <span class="ic-tag">8 Skills · Vision · Share</span>
+        <h3><span class="zh-only">多引擎、识图与图文分享页</span><span class="en-only">Skills, Figure Vision &amp; Share</span></h3>
+        <p><span class="zh-only">内置精读/审稿/三遍速读等 8 种技能、图表视觉识读、Semantic Scholar 引文图、并发双语全文翻译与 4 主题 <code>paper-craft</code> 图文分享页，不绑定厂商。</span><span class="en-only">8 reading skills, figure vision, Semantic Scholar citation graph, parallel bilingual translation, 4-theme HTML share pages, and provider-agnostic APIs.</span></p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3-STEP INSTALL -->
+  <section class="info-section" id="install">
+    <h2><span class="num">02</span> <span class="zh-only">三步装进桌面 Zotero（7 / 8 / 10 / 11）</span><span class="en-only">Install in Desktop Zotero (7–11)</span></h2>
+    <div class="info-grid-3">
+      <div class="info-card">
+        <span class="ic-tag">Step 01</span>
+        <h3><span class="zh-only">下载 ai-reader.xpi</span><span class="en-only">Download ai-reader.xpi</span></h3>
+        <p><span class="zh-only">从 <a href="https://github.com/dongZheX/zotero-ai-reader/releases/tag/v0.10.1" style="color:var(--accent);text-decoration:underline">GitHub Releases v0.10.1</a> 获取最新安装包（445 KB）。</span><span class="en-only">Grab the latest <code>ai-reader.xpi</code> (445 KB) from <a href="https://github.com/dongZheX/zotero-ai-reader/releases/tag/v0.10.1" style="color:var(--accent);text-decoration:underline">Releases v0.10.1</a>.</span></p>
+      </div>
+      <div class="info-card">
+        <span class="ic-tag">Step 02</span>
+        <h3><span class="zh-only">安装并重启</span><span class="en-only">Install &amp; restart</span></h3>
+        <p><span class="zh-only">打开 Zotero：<strong>工具 → 插件 → 右上齿轮 → Install Add-on From File…</strong>，选择 <code>.xpi</code> 并重启。</span><span class="en-only">In Zotero: <strong>Tools → Add-ons → gear → Install Add-on From File…</strong>, pick the file, and restart.</span></p>
+      </div>
+      <div class="info-card">
+        <span class="ic-tag">Step 03</span>
+        <h3><span class="zh-only">接入任意模型</span><span class="en-only">Pick any provider</span></h3>
+        <p><span class="zh-only">在 <strong>设置 → AI Reader</strong> 中接入 OpenAI / Anthropic / DeepSeek / Moonshot / 本地 Ollama 或 vLLM，桌面插件无浏览器 CORS 限制。</span><span class="en-only">Configure OpenAI, Anthropic, DeepSeek, Moonshot, or local Ollama/vLLM in <strong>Settings → AI Reader</strong> (no browser CORS limits in Zotero).</span></p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div><strong>AI Reader for Zotero</strong> · Apache-2.0 · <a href="https://dongzhex.github.io/">董喆 (dongZheX)</a></div>
+    <div class="foot-links">
+      <a href="https://dongzhex.github.io/">dongzhex.github.io</a>
+      <a href="https://dongzhex.github.io/Orrery/">Orrery</a>
+      <a href="https://dongzhex.github.io/OrbitTerm/">OrbitTerm</a>
+      <a href="https://dongzhex.github.io/agentic-eval-hub/">Agentic Eval Atlas</a>
+      <a href="https://github.com/dongZheX/obsidian-ai-reader">obsidian-ai-reader</a>
+      <a href="https://github.com/dongZheX/zotero-ai-reader/releases">Releases</a>
+    </div>
+  </footer>
 
   <!-- SELECTION POPUP -->
   <div class="sel-popup" id="sel-popup" hidden>
