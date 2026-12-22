@@ -167,7 +167,7 @@ venv.bak/
 .ropeproject
 
 # mkdocs/Zensical documentation
-/site
+# /site  (tracked for GitHub Pages homepage)
 
 # mypy
 .mypy_cache/

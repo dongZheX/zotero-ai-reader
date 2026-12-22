@@ -1,0 +1,1600 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-lang="zh" data-theme="journal">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/png" href="assets/ai96.png" />
+  <title>AI Reader for Zotero — 论文精读、块坐标溯源与原生 AI 标注</title>
+  <meta name="description" content="AI Reader for Zotero (v0.10.1): Read papers with AI inside Zotero 7–11's item pane. Coordinate-mapped page citations jump back into the PDF, one-click native AI annotations, full-paper Read &amp; Annotate agent, 8 reading skills, figure vision, and bilingual translation." />
+  <meta property="og:title" content="AI Reader for Zotero" />
+  <meta property="og:description" content="Grounded AI paper reading inside Zotero 7–11 with click-to-source page badges, native AI annotations, and 8 reading skills." />
+  <meta property="og:image" content="https://dongzhex.github.io/zotero-ai-reader/assets/banner.svg" />
+  <meta property="og:type" content="website" />
+  <style>
+    /* =========================================================================
+     * 4 Switchable Editorial Themes (echoing the plugin's own Share Page themes)
+     * ========================================================================= */
+    :root,
+    html[data-theme="journal"] {
+      --bg: #f6f3ec;
+      --bg-alt: #eee9dd;
+      --surface: #ffffff;
+      --surface-soft: #fbf9f4;
+      --surface-code: #1d2028;
+      --code-ink: #e8ecf4;
+      --ink: #1b1a17;
+      --ink-2: #4e4b43;
+      --ink-3: #7c776b;
+      --line: rgba(27, 26, 23, 0.12);
+      --line-strong: rgba(27, 26, 23, 0.24);
+      --crimson: #c22936;
+      --crimson-soft: rgba(194, 41, 54, 0.10);
+      --cobalt: #2b6cb0;
+      --cobalt-soft: rgba(43, 108, 176, 0.12);
+      --sage: #2f6f4e;
+      --sage-soft: rgba(47, 111, 78, 0.12);
+      --amber: #b4690e;
+      --amber-soft: rgba(180, 105, 14, 0.14);
+      --violet: #6b4fa0;
+      --violet-soft: rgba(107, 79, 160, 0.12);
+      --radius-lg: 14px;
+      --radius-md: 10px;
+      --radius-sm: 6px;
+      --shadow: 0 18px 46px -22px rgba(27, 26, 23, 0.22), 0 1px 0 rgba(255, 255, 255, 0.8) inset;
+      --font-serif: 'Iowan Old Style', 'New York', 'Songti SC', 'Noto Serif SC', Georgia, serif;
+      --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+      --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+      --nav-bg: rgba(246, 243, 236, 0.86);
+    }
+
+    html[data-theme="modern"] {
+      --bg: #f5f7fb;
+      --bg-alt: #eaedf5;
+      --surface: #ffffff;
+      --surface-soft: #f9fafd;
+      --ink: #0f172a;
+      --ink-2: #475569;
+      --ink-3: #64748b;
+      --line: rgba(15, 23, 42, 0.10);
+      --line-strong: rgba(15, 23, 42, 0.22);
+      --crimson: #e11d48;
+      --crimson-soft: rgba(225, 29, 72, 0.10);
+      --cobalt: #2563eb;
+      --cobalt-soft: rgba(37, 99, 235, 0.12);
+      --font-serif: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'PingFang SC', sans-serif;
+      --nav-bg: rgba(245, 247, 251, 0.86);
+    }
+
+    html[data-theme="swiss"] {
+      --bg: #f4f4f1;
+      --bg-alt: #e8e8e4;
+      --surface: #ffffff;
+      --surface-soft: #fafaf8;
+      --ink: #0a0a0a;
+      --ink-2: #363636;
+      --ink-3: #666666;
+      --line: rgba(10, 10, 10, 0.18);
+      --line-strong: #0a0a0a;
+      --crimson: #d12026;
+      --crimson-soft: rgba(209, 32, 38, 0.10);
+      --cobalt: #1144aa;
+      --cobalt-soft: rgba(17, 68, 170, 0.11);
+      --radius-lg: 2px;
+      --radius-md: 2px;
+      --radius-sm: 2px;
+      --shadow: none;
+      --font-serif: 'Helvetica Neue', -apple-system, 'PingFang SC', sans-serif;
+      --nav-bg: rgba(244, 244, 241, 0.92);
+    }
+
+    html[data-theme="dark"] {
+      --bg: #080a0f;
+      --bg-alt: #0f121a;
+      --surface: #131722;
+      --surface-soft: #171c29;
+      --surface-code: #0b0d13;
+      --code-ink: #e5e9f2;
+      --ink: #f2f1ec;
+      --ink-2: #a8b0bf;
+      --ink-3: #6e7789;
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.22);
+      --crimson: #f05a67;
+      --crimson-soft: rgba(240, 90, 103, 0.16);
+      --cobalt: #60a5fa;
+      --cobalt-soft: rgba(96, 165, 250, 0.16);
+      --sage: #34d399;
+      --sage-soft: rgba(52, 211, 153, 0.15);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+      --violet: #a78bfa;
+      --violet-soft: rgba(167, 139, 250, 0.15);
+      --shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.72);
+      --nav-bg: rgba(8, 10, 15, 0.84);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      overflow-x: clip;
+    }
+    body {
+      background:
+        radial-gradient(960px 420px at 14% -8%, var(--crimson-soft), transparent 62%),
+        radial-gradient(880px 460px at 88% 0%, var(--cobalt-soft), transparent 60%),
+        var(--bg);
+      color: var(--ink);
+      line-height: 1.62;
+      overflow-x: clip;
+      transition: background-color 0.22s ease, color 0.22s ease;
+    }
+    a { color: inherit; text-decoration: none; }
+    button { font-family: inherit; cursor: pointer; color: inherit; background: none; border: 0; }
+    code, pre { font-family: var(--font-mono); }
+
+    html[data-lang="zh"] .en-only { display: none !important; }
+    html[data-lang="en"] .zh-only { display: none !important; }
+
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* =========================================================================
+     * Sticky Editorial Header
+     * ========================================================================= */
+    .nav {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: var(--nav-bg);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      border-bottom: 1px solid var(--line);
+    }
+    .nav-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 24px;
+      height: 58px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15.5px;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      background: linear-gradient(135deg, #1b2436, #2b6cb0);
+      display: grid;
+      place-items: center;
+      border: 1px solid var(--line-strong);
+      flex-shrink: 0;
+    }
+    .brand-icon img { width: 20px; height: 20px; filter: drop-shadow(0 0 4px rgba(255,212,0,0.5)); }
+    .brand-ver {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-3);
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      padding: 1px 7px;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      font-size: 13.5px;
+      color: var(--ink-2);
+    }
+    .nav-links a { white-space: nowrap; transition: color 0.15s; }
+    .nav-links a:hover { color: var(--ink); }
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .theme-swatches {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+    }
+    .swatch {
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      border: 1.5px solid transparent;
+      transition: transform 0.15s, border-color 0.15s;
+    }
+    .swatch:hover { transform: scale(1.1); }
+    .swatch.active { border-color: var(--crimson); transform: scale(1.08); }
+    .swatch[data-set-theme="journal"] { background: #f2ece0; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.16); }
+    .swatch[data-set-theme="modern"] { background: linear-gradient(135deg, #fff 45%, #2563eb 100%); box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12); }
+    .swatch[data-set-theme="swiss"] { background: linear-gradient(135deg, #0a0a0a 50%, #d12026 50%); }
+    .swatch[data-set-theme="dark"] { background: #131722; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.28); }
+
+    .btn-sm {
+      height: 30px;
+      padding: 0 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12.5px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: border-color 0.15s, background-color 0.15s, transform 0.15s;
+    }
+    .btn-sm:hover { border-color: var(--line-strong); transform: translateY(-1px); }
+    .btn-sm.primary {
+      background: var(--crimson);
+      border-color: var(--crimson);
+      color: #fff;
+    }
+    .btn-sm.primary:hover { filter: brightness(1.07); }
+
+    /* =========================================================================
+     * Hero Section + Interactive Two-Pane Zotero Simulator
+     * ========================================================================= */
+    .hero {
+      padding: 52px 0 42px;
+    }
+    .eyebrow-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 18px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink-2);
+    }
+    .pill.crimson { color: var(--crimson); border-color: rgba(194, 41, 54, 0.28); background: var(--crimson-soft); }
+    .pill.cobalt { color: var(--cobalt); border-color: rgba(43, 108, 176, 0.28); background: var(--cobalt-soft); }
+    .pill.sage { color: var(--sage); border-color: rgba(47, 111, 78, 0.28); background: var(--sage-soft); }
+
+    .hero h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(32px, 4.5vw, 50px);
+      line-height: 1.1;
+      letter-spacing: -0.025em;
+      max-width: 960px;
+      margin-bottom: 18px;
+      font-weight: 700;
+    }
+    .hero-accent { color: var(--crimson); }
+    .hero-lead {
+      font-size: clamp(16px, 2vw, 18.5px);
+      color: var(--ink-2);
+      max-width: 720px;
+      line-height: 1.66;
+      margin-bottom: 26px;
+    }
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 34px;
+    }
+    .btn {
+      height: 42px;
+      padding: 0 18px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      font-size: 14px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: transform 0.15s, border-color 0.15s, filter 0.15s;
+    }
+    .btn:hover { transform: translateY(-1px); }
+    .btn.primary {
+      background: var(--crimson);
+      border-color: var(--crimson);
+      color: #fff;
+    }
+    .btn.cobalt {
+      background: var(--cobalt);
+      border-color: var(--cobalt);
+      color: #fff;
+    }
+    .btn .meta {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      opacity: 0.85;
+      font-weight: 500;
+    }
+
+    /* Interactive Zotero Reader + Sidebar Mockup */
+    .sandbox-frame {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .sandbox-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--bg-alt);
+      border-bottom: 1px solid var(--line);
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--ink-2);
+      flex-wrap: wrap;
+    }
+    .chrome-dots { display: inline-flex; gap: 6px; margin-right: 8px; }
+    .chrome-dots i { width: 10px; height: 10px; border-radius: 999px; background: var(--line-strong); display: inline-block; }
+    .chrome-dots i:first-child { background: #e05d5d; }
+    .chrome-dots i:nth-child(2) { background: #e2b04f; }
+    .chrome-dots i:nth-child(3) { background: #5cb071; }
+    .sandbox-tag {
+      font-size: 11px;
+      color: var(--amber);
+      background: var(--amber-soft);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .sandbox-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.95fr);
+      min-height: 455px;
+    }
+    .pdf-pane {
+      padding: 20px 22px;
+      background: var(--surface-soft);
+      border-right: 1px solid var(--line);
+      max-height: 490px;
+      overflow-y: auto;
+      scroll-behavior: smooth;
+    }
+    .pdf-sheet {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 22px 24px;
+      font-family: var(--font-serif);
+    }
+    .pdf-running-head {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      color: var(--ink-3);
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 6px;
+      margin-bottom: 14px;
+      letter-spacing: 0.03em;
+    }
+    .pdf-title {
+      font-size: 19px;
+      line-height: 1.28;
+      margin-bottom: 4px;
+      font-weight: 700;
+    }
+    .pdf-meta {
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      color: var(--ink-3);
+      margin-bottom: 14px;
+    }
+    .pdf-block {
+      position: relative;
+      padding: 8px 10px 8px 12px;
+      margin: 10px 0;
+      border-left: 3px solid transparent;
+      border-radius: 4px;
+      font-size: 13.5px;
+      line-height: 1.62;
+      color: var(--ink);
+      transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+    .pdf-block .pg-label {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--ink-3);
+      display: inline-block;
+      margin-right: 6px;
+      background: var(--bg-alt);
+      padding: 0 5px;
+      border-radius: 3px;
+    }
+    .pdf-block.jump-pulse {
+      background: var(--cobalt-soft) !important;
+      border-left-color: var(--cobalt) !important;
+      box-shadow: 0 0 0 2px var(--cobalt-soft);
+    }
+    .pdf-block.hl-contribution { background: rgba(245, 194, 66, 0.24); border-left-color: #d99b18; }
+    .pdf-block.hl-method { background: rgba(59, 125, 221, 0.16); border-left-color: var(--cobalt); }
+    .pdf-block.hl-result { background: rgba(47, 158, 104, 0.17); border-left-color: var(--sage); }
+    .pdf-block.hl-limitation { background: rgba(194, 41, 54, 0.13); border-left-color: var(--crimson); }
+    .pdf-note-chip {
+      display: none;
+      margin-top: 6px;
+      font-family: var(--font-sans);
+      font-size: 11.5px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px dashed var(--line-strong);
+      color: var(--ink-2);
+    }
+    .pdf-block.has-note .pdf-note-chip { display: block; }
+    .pdf-note-chip strong {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      color: var(--cobalt);
+      margin-right: 5px;
+    }
+
+    .ai-pane {
+      display: flex;
+      flex-direction: column;
+      background: var(--surface);
+      max-height: 490px;
+    }
+    .ai-head {
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .ai-head-left { display: inline-flex; align-items: center; gap: 7px; }
+    .ai-head-badge {
+      font-family: var(--font-mono);
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--cobalt-soft);
+      color: var(--cobalt);
+    }
+    .ai-body {
+      padding: 14px;
+      overflow-y: auto;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      font-size: 13px;
+    }
+    .msg-user {
+      align-self: flex-end;
+      background: var(--bg-alt);
+      color: var(--ink);
+      padding: 8px 12px;
+      border-radius: 10px 10px 2px 10px;
+      max-width: 88%;
+      font-size: 12.8px;
+    }
+    .msg-ai {
+      background: var(--surface-soft);
+      border: 1px solid var(--line);
+      border-radius: 10px 10px 10px 2px;
+      padding: 11px 13px;
+      line-height: 1.62;
+    }
+    .msg-ai p { margin-bottom: 8px; }
+    .msg-ai p:last-child { margin-bottom: 0; }
+    .cite-btn {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 0 6px;
+      height: 19px;
+      border-radius: 999px;
+      background: var(--cobalt-soft);
+      color: var(--cobalt);
+      border: 1px solid rgba(43, 108, 176, 0.3);
+      margin: 0 2px;
+      vertical-align: 1px;
+      transition: background-color 0.14s, color 0.14s, transform 0.14s;
+    }
+    .cite-btn:hover { background: var(--cobalt); color: #fff; transform: translateY(-1px); }
+    .prop-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 9px;
+      padding-top: 8px;
+      border-top: 1px solid var(--line);
+    }
+    .prop-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      transition: all 0.14s;
+    }
+    .prop-btn:hover { border-color: var(--cobalt); color: var(--cobalt); }
+    .prop-btn.applied {
+      background: var(--sage-soft);
+      border-color: rgba(47, 111, 78, 0.4);
+      color: var(--sage);
+    }
+    .ai-foot {
+      padding: 10px 12px;
+      border-top: 1px solid var(--line);
+      background: var(--surface-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .agent-btn {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 5px 11px;
+      border-radius: var(--radius-sm);
+      background: var(--cobalt);
+      color: #fff;
+      transition: filter 0.14s;
+    }
+    .agent-btn:hover { filter: brightness(1.08); }
+    .agent-status {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+    .undo-btn {
+      font-size: 11.5px;
+      color: var(--crimson);
+      font-weight: 600;
+      padding: 3px 7px;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(194, 41, 54, 0.3);
+    }
+    .undo-btn[hidden] { display: none; }
+
+    /* =========================================================================
+     * Sections
+     * ========================================================================= */
+    section.block {
+      padding: 58px 0;
+      border-top: 1px solid var(--line);
+      scroll-margin-top: 66px;
+    }
+    .sec-kicker {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--crimson);
+      margin-bottom: 8px;
+    }
+    section.block h2 {
+      font-family: var(--font-serif);
+      font-size: clamp(26px, 3.4vw, 36px);
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      margin-bottom: 10px;
+    }
+    .sec-lead {
+      color: var(--ink-2);
+      font-size: 15.5px;
+      max-width: 720px;
+      margin-bottom: 26px;
+    }
+
+    /* Two Pillars */
+    .pillars {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 22px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 20px 22px;
+    }
+    .card h3 {
+      font-size: 16px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .card p {
+      font-size: 13.8px;
+      color: var(--ink-2);
+      line-height: 1.6;
+    }
+    .card-tag {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-alt);
+      color: var(--ink-2);
+      font-weight: 600;
+    }
+
+    /* 8 Reading Skills Interactive Explorer */
+    .skills-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+    .skill-tab {
+      padding: 7px 13px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-2);
+      transition: all 0.14s;
+    }
+    .skill-tab:hover { border-color: var(--line-strong); color: var(--ink); }
+    .skill-tab.active {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: var(--bg);
+    }
+    .skill-panel {
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-md);
+      padding: 22px 24px;
+      display: grid;
+      grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+      gap: 22px;
+      align-items: start;
+    }
+    .skill-title {
+      font-family: var(--font-serif);
+      font-size: 22px;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .skill-desc {
+      font-size: 14px;
+      color: var(--ink-2);
+      line-height: 1.65;
+    }
+    .skill-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .skill-chip {
+      font-size: 12.5px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+      background: var(--surface-soft);
+      color: var(--ink);
+      font-weight: 500;
+    }
+    .skill-note {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-3);
+      margin-top: 10px;
+    }
+
+    /* Feature Grid */
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .feat-grid .card { padding: 18px 19px; }
+    .feat-icon {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--cobalt);
+      background: var(--cobalt-soft);
+      padding: 3px 8px;
+      border-radius: 5px;
+      display: inline-block;
+      margin-bottom: 9px;
+    }
+    .feat-icon.crimson { color: var(--crimson); background: var(--crimson-soft); }
+    .feat-icon.sage { color: var(--sage); background: var(--sage-soft); }
+    .feat-icon.amber { color: var(--amber); background: var(--amber-soft); }
+    .feat-icon.violet { color: var(--violet); background: var(--violet-soft); }
+    .feat-grid h3 { font-size: 15px; margin-bottom: 5px; }
+    .feat-grid p { font-size: 13.2px; color: var(--ink-2); line-height: 1.58; }
+
+    /* Architecture SVG + Tools */
+    .arch-box {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 20px;
+      overflow-x: auto;
+      margin-bottom: 18px;
+    }
+    .arch-box svg { display: block; width: 100%; min-width: 720px; height: auto; }
+    .tools-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+    .tool-pill {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink-2);
+      transition: all 0.14s;
+    }
+    .tool-pill:hover { border-color: var(--cobalt); color: var(--cobalt); }
+    .tool-pill.active {
+      background: var(--cobalt);
+      border-color: var(--cobalt);
+      color: #fff;
+    }
+    .tool-detail {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--cobalt);
+      border-radius: var(--radius-sm);
+      padding: 12px 15px;
+      font-size: 13.5px;
+      color: var(--ink-2);
+    }
+    .tool-detail code {
+      font-weight: 700;
+      color: var(--ink);
+      margin-right: 8px;
+    }
+
+    /* Demo Video & Preview Split */
+    .media-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(260px, 0.85fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .video-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+    .video-card video {
+      width: 100%;
+      display: block;
+      background: #0d1117;
+      aspect-ratio: 16 / 9;
+    }
+    .video-cap {
+      padding: 10px 14px;
+      font-size: 12.5px;
+      color: var(--ink-2);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      border-top: 1px solid var(--line);
+    }
+    .preview-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      text-align: center;
+    }
+    .preview-card img {
+      max-width: 100%;
+      border-radius: var(--radius-sm);
+      display: block;
+      margin: 0 auto 8px;
+    }
+    .preview-card span {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-3);
+    }
+
+    /* Install & Config */
+    .steps-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--crimson);
+      letter-spacing: 0.06em;
+      margin-bottom: 6px;
+    }
+    .table-wrap {
+      overflow-x: auto;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+      margin-bottom: 18px;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13.2px; }
+    th, td {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--ink-3);
+      background: var(--surface-soft);
+    }
+    tr:last-child td { border-bottom: 0; }
+    pre.code-block {
+      background: var(--surface-code);
+      color: var(--code-ink);
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      overflow-x: auto;
+      font-size: 12.6px;
+      line-height: 1.62;
+    }
+    .note-box {
+      border-left: 3px solid var(--amber);
+      background: var(--amber-soft);
+      padding: 11px 15px;
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      font-size: 13.2px;
+      color: var(--ink);
+      margin-top: 14px;
+    }
+
+    /* Footer */
+    footer {
+      border-top: 1px solid var(--line);
+      padding: 32px 0 46px;
+      color: var(--ink-3);
+      font-size: 13px;
+    }
+    .foot-grid {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 24px;
+      flex-wrap: wrap;
+    }
+    .foot-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 13px;
+    }
+    .foot-links a { color: var(--ink-2); }
+    .foot-links a:hover { color: var(--crimson); text-decoration: underline; }
+
+    @media (max-width: 920px) {
+      .nav-links { display: none; }
+      .sandbox-grid, .skill-panel, .media-grid, .pillars { grid-template-columns: 1fr; }
+      .pdf-pane { border-right: 0; border-bottom: 1px solid var(--line); max-height: 330px; }
+      .feat-grid, .steps-3 { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="nav">
+    <div class="nav-inner">
+      <a class="brand" href="#">
+        <span class="brand-icon"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M9.4 2.3c.33 3.0 1.1 4.8 2.35 6.05C12.99 9.6 14.8 10.37 17.8 10.7c-3.0.33-4.81 1.1-6.05 2.35C10.5 14.3 9.73 16.1 9.4 19.1c-.33-3.0-1.1-4.81-2.35-6.05C5.8 11.8 3.99 11.03 1 10.7c3.0-.33 4.8-1.1 6.05-2.35C8.3 7.1 9.07 5.3 9.4 2.3z" fill="#ffffff"/><circle cx="16.3" cy="4.2" r="1.45" fill="#ffd447"/></svg></span>
+        <span>AI Reader</span>
+        <span class="brand-ver">v0.10.1</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#demo"><span class="zh-only">交互演示</span><span class="en-only">Demo</span></a>
+        <a href="#skills"><span class="zh-only">8 种技能</span><span class="en-only">Skills</span></a>
+        <a href="#features"><span class="zh-only">功能</span><span class="en-only">Features</span></a>
+        <a href="#architecture"><span class="zh-only">原理与工具</span><span class="en-only">How it works</span></a>
+        <a href="#install"><span class="zh-only">安装与配置</span><span class="en-only">Install</span></a>
+      </nav>
+      <div class="nav-right">
+        <div class="theme-swatches" role="group" aria-label="Switch theme">
+          <button class="swatch active" data-set-theme="journal" title="Journal"></button>
+          <button class="swatch" data-set-theme="modern" title="Modern"></button>
+          <button class="swatch" data-set-theme="swiss" title="Swiss"></button>
+          <button class="swatch" data-set-theme="dark" title="Dark"></button>
+        </div>
+        <button class="btn-sm" id="lang-toggle" type="button">EN</button>
+        <a class="btn-sm" href="https://github.com/dongZheX/zotero-ai-reader" target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="btn-sm primary" href="https://github.com/dongZheX/zotero-ai-reader/releases/download/v0.10.1/ai-reader.xpi">
+          <span class="zh-only">下载 .xpi</span><span class="en-only">Get .xpi</span>
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero wrap" id="demo">
+      <div class="eyebrow-row">
+        <span class="pill crimson">Zotero 7 · 8 · 10 · 11</span>
+        <span class="pill cobalt"><span class="zh-only">块坐标溯源 · 原生 AI 标注</span><span class="en-only">Click-to-Source · Native Annotations</span></span>
+        <span class="pill sage">Apache-2.0</span>
+        <span class="pill"><span class="zh-only">不绑定厂商（OpenAI / Anthropic / 本地模型）</span><span class="en-only">Provider-Agnostic</span></span>
+      </div>
+
+      <h1>
+        <span class="zh-only">在 Zotero 侧栏里用 AI 读论文，<br />每句回答都能<span class="hero-accent">点回 PDF 原文</span>。</span>
+        <span class="en-only">Read papers with AI inside Zotero.<br />Every claim <span class="hero-accent">jumps back into the PDF</span>.</span>
+      </h1>
+
+      <p class="hero-lead">
+        <span class="zh-only">把整篇论文作为上下文放进 Zotero 条目面板：回答自带块坐标页码徽标（<code>p1</code> / <code>p4</code> / <code>p7</code>），点击即跳转并高亮对应段落；AI 提议的高亮与批注，点一下才写入原生标注（可随时一键撤销）。</span>
+        <span class="en-only">A chat panel inside Zotero's item pane grounded in the document itself. Answers carry coordinate-mapped page badges (<code>p1</code> / <code>p4</code> / <code>p7</code>) that jump straight to the paragraph; nothing changes your library until you click to apply a native <code>AI</code> highlight or note.</span>
+      </p>
+
+      <div class="cta-row">
+        <a class="btn primary" href="https://github.com/dongZheX/zotero-ai-reader/releases/download/v0.10.1/ai-reader.xpi">
+          <span class="zh-only">下载 ai-reader.xpi</span><span class="en-only">Download ai-reader.xpi</span>
+          <span class="meta">v0.10.1 · 445 KB</span>
+        </a>
+        <a class="btn" href="https://github.com/dongZheX/zotero-ai-reader" target="_blank" rel="noopener">
+          <span class="zh-only">GitHub 仓库 ↗</span><span class="en-only">GitHub Repo ↗</span>
+        </a>
+        <a class="btn" href="https://github.com/dongZheX/obsidian-ai-reader" target="_blank" rel="noopener">
+          <span class="zh-only">Obsidian 版本 ↗</span><span class="en-only">Obsidian Edition ↗</span>
+        </a>
+      </div>
+
+      <!-- INTERACTIVE ZOTERO READER MOCKUP -->
+      <div class="sandbox-frame" aria-label="Interactive AI Reader simulation">
+        <div class="sandbox-chrome">
+          <div><span class="chrome-dots"><i></i><i></i><i></i></span>Zotero Reader · Item Pane Simulator</div>
+          <span class="sandbox-tag">
+            <span class="zh-only">交互演示（点击右侧页码或标注按钮体验）</span>
+            <span class="en-only">Interactive UI Demo — click page badges or annotation buttons</span>
+          </span>
+        </div>
+        <div class="sandbox-grid">
+          <div class="pdf-pane" id="pdf-pane">
+            <div class="pdf-sheet">
+              <div class="pdf-running-head">
+                <span>PDF · STRUCTURED TEXT (SDT)</span>
+                <span>p.1 — p.7</span>
+              </div>
+              <div class="pdf-title">Structured Citations &amp; Selective Grounding in Paper Reading</div>
+              <div class="pdf-meta">Illustrative excerpt for UI demonstration · Zotero.SDT block geometry</div>
+
+              <div class="pdf-block" id="blk-p1" data-cat="contribution">
+                <span class="pg-label">B12 · p1</span>
+                <strong>Abstract.</strong> We introduce block-level coordinate citations so readers can verify every claim against its exact source span inside the PDF viewer instead of trusting ungrounded summaries.
+                <div class="pdf-note-chip"><span class="zh-only"><strong>AI · 贡献</strong>核心目标：用块坐标引用让每条结论可点回原文核验。</span><span class="en-only"><strong>AI · Contribution</strong>Block-coordinate citations let readers verify every claim in place.</span></div>
+              </div>
+
+              <div class="pdf-block" id="blk-p4" data-cat="method">
+                <span class="pg-label">B84 · p4</span>
+                <strong>Method.</strong> The reader emits structured text blocks tagged <code>[B&lt;id&gt; p&lt;page&gt;]</code> alongside bounding coordinates. Read-only tools (<code>read_section</code>, <code>view_figure</code>) run in parallel while the stable system prefix hits prompt caching.
+                <div class="pdf-note-chip"><span class="zh-only"><strong>AI · 方法</strong>结构化文本块携带页码与坐标，支持并行只读工具与前缀缓存。</span><span class="en-only"><strong>AI · Method</strong>SDT blocks carry page + coords with parallel read-only tools &amp; caching.</span></div>
+              </div>
+
+              <div class="pdf-block" id="blk-p7" data-cat="result">
+                <span class="pg-label">B149 · p7</span>
+                <strong>User Controls.</strong> Proposed highlights and notes never mutate the Zotero database automatically; users approve each edit as a native annotation tagged <code>AI</code>, with idempotent de-duplication and single-click removal.
+                <div class="pdf-note-chip"><span class="zh-only"><strong>AI · 机制</strong>不主动改动文库：确认后写入原生 AI 标签标注，支持幂等去重与撤销。</span><span class="en-only"><strong>AI · Control</strong>Never mutates library automatically; click to save native AI annotations.</span></div>
+              </div>
+
+              <div class="pdf-block" id="blk-p8" data-cat="limitation">
+                <span class="pg-label">B176 · p8</span>
+                <strong>Limitations.</strong> Precise coordinate jumping relies on Zotero 10+ structured text (SDT). For HTML/web snapshots without page geometry, citations fall back to driving the reader's full-text search to the matching sentence.
+                <div class="pdf-note-chip"><span class="zh-only"><strong>AI · 局限</strong>精确坐标跳转依赖 Zotero 10+；快照/HTML 回退到全文搜索定位。</span><span class="en-only"><strong>AI · Limitation</strong>Exact coords need Zotero 10+; snapshots fall back to full-text search.</span></div>
+              </div>
+            </div>
+          </div>
+
+          <aside class="ai-pane">
+            <div class="ai-head">
+              <span class="ai-head-left">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><path d="M9.4 2.3c.33 3.0 1.1 4.8 2.35 6.05C12.99 9.6 14.8 10.37 17.8 10.7c-3.0.33-4.81 1.1-6.05 2.35C10.5 14.3 9.73 16.1 9.4 19.1c-.33-3.0-1.1-4.81-2.35-6.05C5.8 11.8 3.99 11.03 1 10.7c3.0-.33 4.8-1.1 6.05-2.35C8.3 7.1 9.07 5.3 9.4 2.3z" fill="var(--cobalt)"/><circle cx="16.3" cy="4.2" r="1.45" fill="var(--amber)"/></svg>
+                <span><span class="zh-only">AI 阅读 · 精读理解</span><span class="en-only">AI Reading · Deep Read</span></span>
+              </span>
+              <span class="ai-head-badge">marked + KaTeX</span>
+            </div>
+            <div class="ai-body">
+              <div class="msg-user">
+                <span class="zh-only">它和普通 PDF 聊天插件有什么本质区别？</span>
+                <span class="en-only">How does this differ from a plain PDF chat sidebar?</span>
+              </div>
+              <div class="msg-ai">
+                <p>
+                  <span class="zh-only"><strong>1. 坐标级溯源：</strong>通过结构化文本块定位，每条论断可回跳到对应 PDF 段落并短暂高亮</span>
+                  <span class="en-only"><strong>1. Coordinate-mapped citations:</strong> each claim links directly to its PDF block and highlights it on click</span>
+                  <button class="cite-btn" type="button" data-jump="blk-p1">p1</button>
+                  <button class="cite-btn" type="button" data-jump="blk-p4">p4</button>
+                </p>
+                <p>
+                  <span class="zh-only"><strong>2. 可控原生标注：</strong>模型只「提议」划线/批注，点击下方按钮才写入带 <code>AI</code> 标签的原生标注</span>
+                  <span class="en-only"><strong>2. Safe native annotations:</strong> the model only proposes highlights/notes — nothing is written until you click</span>
+                  <button class="cite-btn" type="button" data-jump="blk-p7">p7</button>
+                </p>
+                <p>
+                  <span class="zh-only"><strong>3. 边界清晰：</strong>Zotero 10+ 支持坐标跳转；网页快照/HTML 则改用全文搜索定位</span>
+                  <span class="en-only"><strong>3. Honest fallback:</strong> Zotero 10+ uses exact SDT coordinates; HTML snapshots jump via full-text search</span>
+                  <button class="cite-btn" type="button" data-jump="blk-p8">p8</button>
+                </p>
+                <div class="prop-row">
+                  <button class="prop-btn" type="button" data-apply="blk-p1" data-label-zh="高亮 · 贡献 p1" data-label-en="Highlight · p1">+ <span class="zh-only">高亮 · 贡献 p1</span><span class="en-only">Highlight · p1</span></button>
+                  <button class="prop-btn" type="button" data-apply="blk-p4" data-label-zh="批注 · 方法 p4" data-label-en="Note · Method p4">+ <span class="zh-only">批注 · 方法 p4</span><span class="en-only">Note · Method p4</span></button>
+                  <button class="prop-btn" type="button" data-apply="blk-p7" data-label-zh="高亮 · 机制 p7" data-label-en="Highlight · p7">+ <span class="zh-only">高亮 · 机制 p7</span><span class="en-only">Highlight · p7</span></button>
+                </div>
+              </div>
+            </div>
+            <div class="ai-foot">
+              <div style="display:flex;align-items:center;gap:7px">
+                <button class="agent-btn" id="run-agent-btn" type="button">
+                  <span class="zh-only">模拟通读批注 Agent</span><span class="en-only">Run Annotate Agent</span>
+                </button>
+                <button class="undo-btn" id="undo-all-btn" type="button" hidden>
+                  <span class="zh-only">✕ 一键撤销</span><span class="en-only">✕ Undo all</span>
+                </button>
+              </div>
+              <span class="agent-status" id="agent-status">0 / 4 annotations</span>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- TWO PILLARS -->
+    <section class="block wrap">
+      <div class="pillars">
+        <div class="card">
+          <h3><span class="card-tag">01</span> <span class="zh-only">回答指回原文，而不是靠记忆瞎编</span><span class="en-only">Every claim cites its exact PDF span</span></h3>
+          <p>
+            <span class="zh-only">调用 Zotero 内置结构化文本（每个块带页码与坐标），让模型用 <code>[B&lt;id&gt;]</code> 引用；点击页码徽标直接打开阅读器、跳到该段并短暂高亮。</span>
+            <span class="en-only">Reads Zotero's structured text blocks (page + bounding coordinates) and asks the model to cite <code>[B&lt;id&gt;]</code>. Clicking a badge opens the reader straight to that paragraph with a brief highlight.</span>
+          </p>
+        </div>
+        <div class="card">
+          <h3><span class="card-tag">02</span> <span class="zh-only">真正能写进你的 Zotero 文库</span><span class="en-only">Writes native annotations on your say-so</span></h3>
+          <p>
+            <span class="zh-only">模型给出的「划线 / 批注」渲染成可点按钮——不点绝不动你的文库；点了才创建带 <code>AI</code> 标签的原生标注，也支持一键通读并按五类彩色批注、随时撤销。</span>
+            <span class="en-only">Proposed highlights and notes render as approval buttons. Nothing mutates your library until you click — then it creates a native annotation tagged <code>AI</code> that you can remove with one click.</span>
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8 READING SKILLS -->
+    <section class="block wrap" id="skills">
+      <div class="sec-kicker">Reading Skills</div>
+      <h2><span class="zh-only">内置 8 种阅读技能，按需切换快捷指令与方法论</span><span class="en-only">8 built-in reading skills, swapped right in the header</span></h2>
+      <p class="sec-lead">
+        <span class="zh-only">直接对应插件源码 <code>content/aireader.js</code> 的 <code>SKILLS</code> 配置：切换模式会同时替换快捷按钮并向系统提示注入对应阅读方法。</span>
+        <span class="en-only">Directly mapped from <code>SKILLS</code> in <code>content/aireader.js</code>: switching modes swaps the quick-action chips and injects that reading methodology into the system prompt.</span>
+      </p>
+      <div class="skills-bar" id="skills-bar"></div>
+      <div class="skill-panel" id="skill-panel"></div>
+    </section>
+
+    <!-- FEATURES -->
+    <section class="block wrap" id="features">
+      <div class="sec-kicker">Capabilities</div>
+      <h2><span class="zh-only">从单篇精读、多篇对比到分享材料，一站搞定</span><span class="en-only">From deep reading to cross-paper comparison and sharing</span></h2>
+      <p class="sec-lead">
+        <span class="zh-only">所有功能均已在 v0.10.1 源码中实现，无虚拟占位特性。</span>
+        <span class="en-only">Every capability listed below ships directly in v0.10.1.</span>
+      </p>
+      <div class="feat-grid">
+        <div class="card">
+          <span class="feat-icon">Agent</span>
+          <h3><span class="zh-only">通读并标注 Agent</span><span class="en-only">Read &amp; Annotate Agent</span></h3>
+          <p><span class="zh-only">一键通读整篇论文，按贡献 / 方法 / 结果 / 局限 / 关键概念五类打彩色高亮与批注。去重、幂等，带进度日志与一键撤销。</span><span class="en-only">Walks the entire paper applying colour-coded highlights and notes by category (contribution / method / result / limitation / key term). De-duplicated, idempotent, with undo.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon crimson">Vision</span>
+          <h3><span class="zh-only">图表视觉解读</span><span class="en-only">Figure Vision</span></h3>
+          <p><span class="zh-only">把论文中的图或表区域渲染为图片交给多模态模型识读，而不是只读 caption 文本。</span><span class="en-only">Renders any figure or table region to an image for a multimodal model, instead of reading caption text alone.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon sage">Scholar</span>
+          <h3><span class="zh-only">学术发现与联网检索</span><span class="en-only">Scholarly Discovery &amp; Web</span></h3>
+          <p><span class="zh-only">接入免费 Semantic Scholar 引文图查询参考文献、相关/后续工作与论文元数据；填 Serper Key 后升级 Google Scholar 与 <code>web_search</code>。</span><span class="en-only">Traces references, related/follow-up work, and metadata via the free Semantic Scholar graph; optional Serper key upgrades search to Google Scholar &amp; web search.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon violet">SVG</span>
+          <h3><span class="zh-only">对话内画图与数学公式</span><span class="en-only">Inline Diagrams &amp; Math</span></h3>
+          <p><span class="zh-only">流式 Markdown（<code>marked</code> + KaTeX，支持 <code>$…$</code> / <code>$$…$$</code>）；<code>```svg</code> 代码块自动净化、缩放并内联渲染，生成时隐藏源码。</span><span class="en-only">Streaming Markdown via <code>marked</code> + KaTeX. <code>```svg</code> blocks render inline (sanitized, auto-scaled), hiding raw markup while streaming.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon amber">Bilingual</span>
+          <h3><span class="zh-only">全文并发翻译与网页快照</span><span class="en-only">Full-Text Translation &amp; HTML</span></h3>
+          <p><span class="zh-only">分段携带相邻上下文并发翻译，生成双语子附件在阅读器内打开；网页快照与 HTML 附件同样支持总结、问答和翻译。</span><span class="en-only">Segmented parallel translation with neighbour context for term consistency, saved as a bilingual child attachment. Works on PDFs, web snapshots, and HTML attachments.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon">Share</span>
+          <h3><span class="zh-only">图文分享页（4 主题）</span><span class="en-only">Illustrated Share Pages</span></h3>
+          <p><span class="zh-only">一键导出 Markdown 总结或分节图文 HTML 分享页（嵌入论文原图、手绘 SVG、权威条目信息卡），内置期刊 / 现代 / 瑞士 / 暖笔记 4 套主题与深色模式。</span><span class="en-only">Export a one-page Markdown summary or illustrated HTML share page with the paper's own figures, metadata from Zotero, and 4 switchable themes with dark mode.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon sage">Compare</span>
+          <h3><span class="zh-only">多篇对比篮子</span><span class="en-only">Multi-Paper Compare</span></h3>
+          <p><span class="zh-only">把多篇论文加入对比篮子，一次跨多篇提问；也可直接读取你已有的高亮和笔记作为上下文。</span><span class="en-only">Add multiple papers to a compare basket to query across them at once, or ask about your existing highlights and notes.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon crimson">Sync</span>
+          <h3><span class="zh-only">选中弹窗与多机同步</span><span class="en-only">Selection Popup &amp; Sync</span></h3>
+          <p><span class="zh-only">阅读器里划词即可引用、流式解释（可一键写入批注）或翻译；对话可持久化到随 Zotero 同步的数据笔记中跨机跟随。</span><span class="en-only">Select text to quote, explain (streaming + write to annotation), or translate. Conversations persist into a Zotero-synced note across devices.</span></p>
+        </div>
+        <div class="card">
+          <span class="feat-icon violet">Open</span>
+          <h3><span class="zh-only">不绑定厂商</span><span class="en-only">Provider-Agnostic</span></h3>
+          <p><span class="zh-only">原生支持 OpenAI <code>chat/completions</code>、<code>responses</code>、Anthropic <code>messages</code>，兼容 DeepSeek、Moonshot 与本地 Ollama / vLLM。</span><span class="en-only">Speaks OpenAI <code>chat/completions</code>, <code>responses</code>, Anthropic <code>messages</code>, plus DeepSeek, Moonshot, and local Ollama / vLLM endpoints.</span></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ARCHITECTURE & 11 TOOLS -->
+    <section class="block wrap" id="architecture">
+      <div class="sec-kicker">Architecture &amp; Tools</div>
+      <h2><span class="zh-only">工作原理与 11 个内置工具</span><span class="en-only">How it works &amp; 11 built-in tools</span></h2>
+      <p class="sec-lead">
+        <span class="zh-only">论文上下文、去 AI 味风格指南、SVG 作图规则与当前技能集中在 system 消息中，对话以连续历史累积并自动 compact；Anthropic 下稳定前缀启用 <code>cache_control</code> 命中提示缓存，只读工具并行执行。</span>
+        <span class="en-only">Paper context, style rules, SVG guidelines, and the active reading skill sit in the system message; the conversation runs continuously with auto-compaction, Anthropic <code>cache_control</code> prefix caching, and parallel read-only tool calls.</span>
+      </p>
+
+      <div class="arch-box">
+        <svg viewBox="0 0 920 156" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,PingFang SC,sans-serif">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M0,1 L10,5 L0,9 z" fill="currentColor"/>
+            </marker>
+          </defs>
+          <g style="color:var(--cobalt)">
+            <rect x="8" y="34" width="188" height="78" rx="8" fill="var(--surface-soft)" stroke="var(--line-strong)" stroke-width="1.5"/>
+            <text x="102" y="60" text-anchor="middle" font-size="10.5" font-family="monospace" fill="var(--ink-3)">1 · EXTRACT</text>
+            <text x="102" y="81" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ink)">Zotero.SDT / ft-cache</text>
+            <text x="102" y="100" text-anchor="middle" font-size="11" fill="var(--ink-2)">[B&lt;id&gt; p&lt;page&gt;] + coords</text>
+
+            <line x1="196" y1="73" x2="232" y2="73" stroke="currentColor" stroke-width="1.8" marker-end="url(#arr)"/>
+
+            <rect x="236" y="34" width="206" height="78" rx="8" fill="var(--cobalt-soft)" stroke="var(--cobalt)" stroke-width="1.8"/>
+            <text x="339" y="60" text-anchor="middle" font-size="10.5" font-family="monospace" fill="var(--cobalt)" font-weight="700">2 · SYSTEM + HISTORY</text>
+            <text x="339" y="81" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ink)">Skill + cache_control</text>
+            <text x="339" y="100" text-anchor="middle" font-size="11" fill="var(--ink-2)">auto-compact · parallel tools</text>
+
+            <line x1="442" y1="73" x2="478" y2="73" stroke="currentColor" stroke-width="1.8" marker-end="url(#arr)"/>
+
+            <rect x="482" y="34" width="184" height="78" rx="8" fill="var(--surface-soft)" stroke="var(--line-strong)" stroke-width="1.5"/>
+            <text x="574" y="60" text-anchor="middle" font-size="10.5" font-family="monospace" fill="var(--ink-3)">3 · STREAM</text>
+            <text x="574" y="81" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ink)">marked + KaTeX + SVG</text>
+            <text x="574" y="100" text-anchor="middle" font-size="11" fill="var(--ink-2)">sanitized inline diagrams</text>
+
+            <line x1="666" y1="56" x2="704" y2="40" stroke="var(--cobalt)" stroke-width="1.8" marker-end="url(#arr)"/>
+            <line x1="666" y1="90" x2="704" y2="108" stroke="var(--sage)" stroke-width="1.8" marker-end="url(#arr)"/>
+
+            <rect x="708" y="12" width="204" height="54" rx="8" fill="var(--surface)" stroke="var(--cobalt)" stroke-width="1.5"/>
+            <text x="810" y="35" text-anchor="middle" font-size="12" font-weight="700" fill="var(--cobalt)">[B&lt;id&gt;] → page badge</text>
+            <text x="810" y="53" text-anchor="middle" font-size="10.8" fill="var(--ink-2)">Zotero.Reader.open() highlight</text>
+
+            <rect x="708" y="84" width="204" height="54" rx="8" fill="var(--surface)" stroke="var(--sage)" stroke-width="1.5"/>
+            <text x="810" y="107" text-anchor="middle" font-size="12" font-weight="700" fill="var(--sage)">[[hl|note]] → button</text>
+            <text x="810" y="125" text-anchor="middle" font-size="10.8" fill="var(--ink-2)">Annotations.saveFromJSON()</text>
+          </g>
+        </svg>
+      </div>
+
+      <div class="tools-wrap" id="tools-wrap"></div>
+      <div class="tool-detail" id="tool-detail"></div>
+    </section>
+
+    <!-- DEMO VIDEO & UI PREVIEW -->
+    <section class="block wrap">
+      <div class="sec-kicker">Media</div>
+      <h2><span class="zh-only">实机演示视频与面板示意图</span><span class="en-only">Demo video &amp; panel overview</span></h2>
+      <div class="media-grid">
+        <div class="video-card">
+          <video controls preload="none" poster="assets/banner.svg" playsinline>
+            <source src="https://github.com/dongZheX/zotero-ai-reader/releases/download/v0.10.1/demo.mp4" type="video/mp4" />
+          </video>
+          <div class="video-cap">
+            <span><span class="zh-only">v0.10.1 实机演示（点击播放时按需加载）</span><span class="en-only">v0.10.1 release walkthrough (loads on play)</span></span>
+            <a href="https://github.com/dongZheX/zotero-ai-reader/releases/download/v0.10.1/demo.mp4" target="_blank" rel="noopener" style="color:var(--cobalt);font-weight:600">demo.mp4 (69 MB) ↗</a>
+          </div>
+        </div>
+        <div class="preview-card">
+          <img src="assets/ui-preview.svg" alt="AI Reader sidebar panel preview" />
+          <span>assets/ui-preview.svg</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- INSTALL & CONFIG -->
+    <section class="block wrap" id="install">
+      <div class="sec-kicker">Install &amp; Configure</div>
+      <h2><span class="zh-only">三步安装，兼容 Zotero 7 / 8 / 10 / 11</span><span class="en-only">Install in 3 steps (Zotero 7–11)</span></h2>
+
+      <div class="steps-3">
+        <div class="card">
+          <div class="step-num">STEP 01</div>
+          <h3><span class="zh-only">下载安装包</span><span class="en-only">Download .xpi</span></h3>
+          <p><span class="zh-only">从 <a href="https://github.com/dongZheX/zotero-ai-reader/releases/tag/v0.10.1" style="color:var(--cobalt);text-decoration:underline">Releases v0.10.1</a> 获取 <code>ai-reader.xpi</code>。</span><span class="en-only">Grab <code>ai-reader.xpi</code> from <a href="https://github.com/dongZheX/zotero-ai-reader/releases/tag/v0.10.1" style="color:var(--cobalt);text-decoration:underline">Releases v0.10.1</a>.</span></p>
+        </div>
+        <div class="card">
+          <div class="step-num">STEP 02</div>
+          <h3><span class="zh-only">从文件安装插件</span><span class="en-only">Install from file</span></h3>
+          <p><span class="zh-only">Zotero：<strong>工具 → 插件 → 右上齿轮 → Install Add-on From File…</strong>，选中后重启。</span><span class="en-only">Zotero: <strong>Tools → Add-ons → gear → Install Add-on From File…</strong>, then restart.</span></p>
+        </div>
+        <div class="card">
+          <div class="step-num">STEP 03</div>
+          <h3><span class="zh-only">填写模型 Key</span><span class="en-only">Configure API</span></h3>
+          <p><span class="zh-only">打开 <strong>设置 → AI Reader</strong>，填 Base URL / API Key / Model；选中论文展开 <strong>AI 阅读</strong>即可使用。</span><span class="en-only">Open <strong>Settings → AI Reader</strong>, set Base URL, API Key &amp; Model, then open any paper.</span></p>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th><span class="zh-only">配置项</span><span class="en-only">Field</span></th>
+              <th><span class="zh-only">说明</span><span class="en-only">Notes</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><code>API format</code></td><td><span class="zh-only"><strong>自动</strong>按模型名选择（Claude → <code>/messages</code>，OpenAI → <code>/responses</code>），也可手动指定。</span><span class="en-only"><strong>Auto</strong> picks by model name (Claude → <code>/messages</code>, OpenAI → <code>/responses</code>), or override manually.</span></td></tr>
+            <tr><td><code>Base URL</code></td><td><span class="zh-only">仅填主机名会自动补 <code>/v1</code>；兼容 DeepSeek、Moonshot、本地 Ollama / vLLM。</span><span class="en-only">Bare hosts get <code>/v1</code> appended; works with DeepSeek, Moonshot, local Ollama / vLLM.</span></td></tr>
+            <tr><td><code>Model</code></td><td><span class="zh-only">如 <code>gpt-5</code>、<code>deepseek-chat</code>、<code>claude-opus-5-5</code>。</span><span class="en-only">e.g. <code>gpt-5</code>, <code>deepseek-chat</code>, <code>claude-opus-5-5</code>.</span></td></tr>
+            <tr><td><code>Temperature</code></td><td><span class="zh-only"><strong>留空则使用模型默认值</strong>——部分推理模型拒绝自定义温度，必须留空。</span><span class="en-only"><strong>Leave blank for model default</strong> — only sent when set (reasoning models reject custom values).</span></td></tr>
+            <tr><td><code>Parallel tools</code></td><td><span class="zh-only">只读工具最大并发数；若网关不支持并发请设为 <code>1</code>。</span><span class="en-only">Max concurrent read-only tool calls; set <code>1</code> if your API rejects parallel requests.</span></td></tr>
+            <tr><td><code>Serper API Key</code></td><td><span class="zh-only">可选：启用 <code>web_search</code> 并将学术搜索升级为 Google Scholar（含被引数）。</span><span class="en-only">Optional: enables <code>web_search</code> and upgrades lookup to Google Scholar with citation counts.</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <pre class="code-block"><code>zip -r -q ai-reader.xpi manifest.json bootstrap.js prefs.js content locale
+node test/sim.js        # → ALL OK
+node test/snapshot.js   # → SNAPSHOT OK (snapshot anchors + citation navigation)</code></pre>
+
+      <div class="note-box">
+        <strong><span class="zh-only">已知边界：</span><span class="en-only">Limitations:</span></strong>
+        <span class="zh-only">精确块坐标溯源依赖 Zotero 10+ 的结构化文本（SDT）；Zotero 7 / 8 上对话与总结可用，但无法精确定位。网页快照 / HTML / EPUB 无页面坐标，引用改为驱动阅读器全文搜索跳到对应句子。</span>
+        <span class="en-only">Exact coordinate click-to-source requires Zotero 10+ structured text (SDT); on Zotero 7 &amp; 8 chat and summaries work without precise coordinate recall. Web snapshots/HTML/EPUB jump via the reader's full-text search.</span>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot-grid">
+      <div>
+        <div style="font-weight:700;color:var(--ink);margin-bottom:4px">AI Reader for Zotero · Apache-2.0</div>
+        <div>
+          <span class="zh-only">作者：<a href="https://dongzhex.github.io/" style="text-decoration:underline">董喆 (dongZheX)</a> · 感谢 LINUX DO 社区反馈</span>
+          <span class="en-only">By <a href="https://dongzhex.github.io/" style="text-decoration:underline">Zhe Dong (dongZheX)</a> · Thanks to the LINUX DO community</span>
+        </div>
+      </div>
+      <div class="foot-links">
+        <a href="https://dongzhex.github.io/">dongzhex.github.io</a>
+        <a href="https://dongzhex.github.io/Orrery/">Orrery</a>
+        <a href="https://dongzhex.github.io/OrbitTerm/">OrbitTerm</a>
+        <a href="https://dongzhex.github.io/agentic-eval-hub/">Agentic Eval Atlas</a>
+        <a href="https://github.com/dongZheX/obsidian-ai-reader">obsidian-ai-reader</a>
+        <a href="https://github.com/dongZheX/zotero-ai-reader/releases">Releases</a>
+        <a href="https://github.com/dongZheX/zotero-ai-reader/blob/main/LICENSE">License</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const html = document.documentElement;
+      const getLang = () => html.getAttribute("data-lang") || "zh";
+
+      // Theme Switcher (4 themes echoing share-page themes)
+      document.querySelectorAll("[data-set-theme]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const theme = btn.getAttribute("data-set-theme");
+          html.setAttribute("data-theme", theme);
+          document.querySelectorAll("[data-set-theme]").forEach((b) => b.classList.toggle("active", b === btn));
+        });
+      });
+
+      // Language Toggle
+      const langBtn = document.getElementById("lang-toggle");
+      function setLang(l) {
+        html.setAttribute("data-lang", l);
+        html.setAttribute("lang", l === "zh" ? "zh-CN" : "en");
+        langBtn.textContent = l === "zh" ? "EN" : "中文";
+        renderSkill(activeSkill);
+        renderTool(activeTool);
+        ["blk-p1", "blk-p4", "blk-p7"].forEach((id) => syncBlock(id));
+        updateStatus();
+      }
+      langBtn.addEventListener("click", () => setLang(getLang() === "zh" ? "en" : "zh"));
+
+      // Interactive Citation Jumps
+      const pdfPane = document.getElementById("pdf-pane");
+      document.querySelectorAll("[data-jump]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = document.getElementById(btn.getAttribute("data-jump"));
+          if (!target) return;
+          const top = target.offsetTop - 28;
+          pdfPane.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+          document.querySelectorAll(".pdf-block").forEach((b) => b.classList.remove("jump-pulse"));
+          void target.offsetWidth;
+          target.classList.add("jump-pulse");
+          setTimeout(() => target.classList.remove("jump-pulse"), 1400);
+        });
+      });
+
+      // Interactive Native Annotation Toggle
+      const applied = new Set();
+      const undoAllBtn = document.getElementById("undo-all-btn");
+      const statusEl = document.getElementById("agent-status");
+      const catClass = {
+        contribution: "hl-contribution",
+        method: "hl-method",
+        result: "hl-result",
+        limitation: "hl-limitation",
+      };
+
+      function updateStatus() {
+        const l = getLang();
+        statusEl.textContent = l === "zh" ? `已写入 ${applied.size} / 4 条标注` : `${applied.size} / 4 annotations`;
+        undoAllBtn.hidden = applied.size === 0;
+      }
+
+      function syncBlock(id) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const cat = el.getAttribute("data-cat");
+        const on = applied.has(id);
+        el.classList.toggle(catClass[cat], on);
+        el.classList.toggle("has-note", on);
+        document.querySelectorAll(`[data-apply="${id}"]`).forEach((b) => {
+          b.classList.toggle("applied", on);
+          const lbl = getLang() === "zh" ? b.getAttribute("data-label-zh") : b.getAttribute("data-label-en");
+          b.textContent = on ? `✓ ${lbl} · ✕` : `+ ${lbl}`;
+        });
+      }
+
+      document.querySelectorAll("[data-apply]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-apply");
+          if (applied.has(id)) applied.delete(id);
+          else applied.add(id);
+          syncBlock(id);
+          if (applied.has(id)) {
+            const el = document.getElementById(id);
+            pdfPane.scrollTo({ top: Math.max(0, el.offsetTop - 28), behavior: "smooth" });
+          }
+          updateStatus();
+        });
+      });
+
+      // Simulated Read & Annotate Agent Sweep
+      let agentRunning = false;
+      document.getElementById("run-agent-btn").addEventListener("click", async () => {
+        if (agentRunning) return;
+        agentRunning = true;
+        const ids = ["blk-p1", "blk-p4", "blk-p7", "blk-p8"];
+        for (const id of ids) {
+          applied.add(id);
+          syncBlock(id);
+          const el = document.getElementById(id);
+          pdfPane.scrollTo({ top: Math.max(0, el.offsetTop - 28), behavior: "smooth" });
+          el.classList.add("jump-pulse");
+          updateStatus();
+          await new Promise((r) => setTimeout(r, 420));
+          el.classList.remove("jump-pulse");
+        }
+        agentRunning = false;
+      });
+
+      undoAllBtn.addEventListener("click", () => {
+        ["blk-p1", "blk-p4", "blk-p7", "blk-p8"].forEach((id) => {
+          applied.delete(id);
+          syncBlock(id);
+        });
+        updateStatus();
+      });
+
+      // Exact 8 Reading Skills from content/aireader.js
+      const SKILLS = [
+        {
+          id: "deep-read",
+          zh: "精读理解", en: "Deep Read",
+          badgeZh: "默认", badgeEn: "Default",
+          descZh: "按结构化精读：先抓研究问题与动机，再方法、主要发现（给出关键数字并 [B] 溯源）、结论与意义、局限；论断都要能回指原文。",
+          descEn: "Structured close reading: research question & motivation, method, key findings with exact numbers cited via [B], conclusions, and limitations.",
+          chipsZh: ["总结全文", "三行摘要", "关键词", "核心贡献", "方法", "主要结论", "局限"],
+          chipsEn: ["Full summary", "3-line abstract", "Key terms", "Contributions", "Method", "Main findings", "Limitations"],
+        },
+        {
+          id: "peer-review",
+          zh: "同行评审", en: "Peer Review",
+          badgeZh: "NeurIPS/ICML", badgeEn: "Reviewer",
+          descZh: "以顶会审稿人标准写评审：贡献小结、优点 S1/S2、缺点 W1/W2、6 维方法评分（1–5）、给作者的问题及总体接收建议与置信度。",
+          descEn: "Conference-grade review with contribution summary, strengths (S), weaknesses (W), 6-axis scores (1–5), author questions, and recommendation + confidence.",
+          chipsZh: ["评审总览", "主要贡献", "优点 (S)", "缺点 (W)", "方法评分", "给作者的问题", "是否接收"],
+          chipsEn: ["Full review", "Contributions", "Strengths (S)", "Weaknesses (W)", "Score table", "Author questions", "Decision"],
+        },
+        {
+          id: "three-pass",
+          zh: "三遍速读", en: "Three-Pass",
+          badgeZh: "Keshav", badgeEn: "Keshav",
+          descZh: "遵循 S. Keshav《How to Read a Paper》三遍法：第一遍鸟瞰判断 5C，第二遍抓要点与图表体检，第三遍挑战每个关键假设。",
+          descEn: "Implements S. Keshav's three-pass method: Pass 1 checks the 5Cs, Pass 2 inspects claims and figures, Pass 3 challenges every core assumption.",
+          chipsZh: ["第一遍鸟瞰", "第二遍要点", "第三遍质疑", "图表体检"],
+          chipsEn: ["Pass 1 · 5Cs", "Pass 2 · Key points", "Pass 3 · Challenge", "Figure audit"],
+        },
+        {
+          id: "survey",
+          zh: "领域综述", en: "Survey",
+          badgeZh: "联网更佳", badgeEn: "Web-ready",
+          descZh: "主动结合 web_search / web_fetch 与参考文献图谱定位相关工作、对比当前 SOTA，说明本文的独特位置、增量与空白。",
+          descEn: "Pairs web_search / web_fetch with reference tracing to place the paper against recent SOTA, highlighting lineage, deltas, and open gaps.",
+          chipsZh: ["相关工作", "与 SOTA 对比", "本文定位", "后续方向"],
+          chipsEn: ["Related work", "vs. SOTA", "Positioning", "Future directions"],
+        },
+        {
+          id: "reproduce",
+          zh: "可复现复刻", en: "Reproduce",
+          badgeZh: "工程清单", badgeEn: "Checklist",
+          descZh: "逐项核对复现所需信息：数据集与预处理、模型结构与超参、训练设置与算力、评测协议、代码可得性，并列出风险点。",
+          descEn: "Audits reproducibility across data, preprocessing, architecture/hyperparams, compute, eval protocol, and code availability — flagging missing details.",
+          chipsZh: ["复现清单", "缺失信息", "动手步骤", "风险点"],
+          chipsEn: ["Repro checklist", "Missing info", "Action steps", "Risks"],
+        },
+        {
+          id: "redteam",
+          zh: "批判红队", en: "Red Team",
+          badgeZh: "专挑漏洞", badgeEn: "Critique",
+          descZh: "专挑未控制混淆变量、不公平对比、cherry-picking 与过度声明，区分“有依据的质疑”和“吹毛求疵”，每条 [B] 溯源。",
+          descEn: "Hunts for confounders, unfair baselines, cherry-picking, and over-claims — separating grounded critiques from nitpicks with [B] citations.",
+          chipsZh: ["找漏洞", "挑战假设", "可能反例", "过度声明"],
+          chipsEn: ["Find flaws", "Assumptions", "Counter-examples", "Over-claims"],
+        },
+        {
+          id: "tutor",
+          zh: "导师讲解", en: "Tutor",
+          badgeZh: "讲给新手", badgeEn: "Beginner",
+          descZh: "用直觉与类比循序渐进讲清背景、核心想法和术语，少堆公式，用具体例子走一遍方法流程。",
+          descEn: "Patiently introduces background, intuition, analogies, plain-language glossary, and a worked concrete example.",
+          chipsZh: ["讲背景", "讲直觉", "术语表", "举例说明"],
+          chipsEn: ["Background", "Intuition", "Glossary", "Walkthrough example"],
+        },
+        {
+          id: "quick",
+          zh: "速览", en: "Quick Scan",
+          badgeZh: "极简要点", badgeEn: "Minimal",
+          descZh: "只给最核心要点，极简、不展开、不客套，适合快速筛选文献。",
+          descEn: "Ultra-concise highlights only — no fluff — built for fast paper triage.",
+          chipsZh: ["三句话", "一张图", "关键数字", "一句话结论"],
+          chipsEn: ["3 sentences", "1 diagram", "Key numbers", "TL;DR"],
+        },
+      ];
+
+      let activeSkill = "deep-read";
+      const skillsBar = document.getElementById("skills-bar");
+      const skillPanel = document.getElementById("skill-panel");
+
+      function renderSkill(id) {
+        activeSkill = id;
+        const l = getLang();
+        const s = SKILLS.find((x) => x.id === id) || SKILLS[0];
+        skillsBar.innerHTML = SKILLS.map((x) =>
+          `<button class="skill-tab${x.id === id ? " active" : ""}" type="button" data-skill="${x.id}">${l === "zh" ? x.zh : x.en}</button>`
+        ).join("");
+        skillsBar.querySelectorAll("[data-skill]").forEach((b) =>
+          b.addEventListener("click", () => renderSkill(b.getAttribute("data-skill")))
+        );
+        const chips = l === "zh" ? s.chipsZh : s.chipsEn;
+        skillPanel.innerHTML = `
+          <div>
+            <div class="skill-title">
+              <span>${l === "zh" ? s.zh : s.en}</span>
+              <span class="card-tag">${l === "zh" ? s.badgeZh : s.badgeEn}</span>
+            </div>
+            <p class="skill-desc">${l === "zh" ? s.descZh : s.descEn}</p>
+          </div>
+          <div>
+            <div style="font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-bottom:8px;text-transform:uppercase">${l === "zh" ? "快捷按钮 · Quick Chips" : "Quick Chips"}</div>
+            <div class="skill-chips">${chips.map((c) => `<span class="skill-chip">${c}</span>`).join("")}</div>
+            <div class="skill-note">${l === "zh" ? "+ 常驻按钮：总结(含图表) · 自动高亮" : "+ Always-on: Summary (w/ figures) · Auto-highlight"}</div>
+          </div>`;
+      }
+
+      // Exact 11 Tools from content/tools.js
+      const TOOLS = [
+        { name: "list_sections", zh: "列出论文的章节大纲（标题、页码、句子数），让 Agent 先了解整体结构。", en: "Lists the paper's section outline (headings, pages, sentence counts)." },
+        { name: "read_section", zh: "按章节序号分页读取句子（id、页码、文本），支持 offset 续读超长章节。", en: "Reads sentences for a section with id, page, text, and offset pagination." },
+        { name: "highlight", zh: "按 contribution / method / result / limitation / keyterm 五类写入高亮并附一句话批注。", en: "Creates a native PDF highlight tagged by category with a short reason note." },
+        { name: "list_figures", zh: "列出论文中的所有图/表（id、页码、标题），配合 view_figure 使用。", en: "Lists all figures and tables with id, page, and caption." },
+        { name: "view_figure", zh: "把图/表区域渲染为图片并调用多模态模型识读，补齐纯文本缺失的视觉信息。", en: "Renders a figure/table region and inspects it with a multimodal model." },
+        { name: "web_search", zh: "通过 Serper 执行 Google 联网搜索（可选 Key），补充论文外的背景与最新进展。", en: "Optional Google web search via Serper for external context and recent work." },
+        { name: "web_fetch", zh: "抓取指定网页并提取纯净正文（去除导航与脚本），常与 web_search 串联使用。", en: "Fetches a web URL and extracts clean article text." },
+        { name: "lookup_paper", zh: "按标题 / DOI / arXiv ID 查询论文元数据（被引数、venue、摘要）；留空查询当前论文。", en: "Looks up metadata (venue, citations, abstract) via Semantic Scholar or Google Scholar." },
+        { name: "find_references", zh: "追踪当前或指定论文引用了哪些工作（参考文献列表）。", en: "Traces the references cited by the current or specified paper." },
+        { name: "related_papers", zh: "查找相关研究与后续引用了当前论文的新工作。", en: "Finds related papers and follow-up work citing the paper." },
+        { name: "finish", zh: "通读并批注 Agent 完成全部任务后调用收尾并汇报总结。", en: "Marks completion of the read-and-annotate agent loop with a final note." },
+      ];
+
+      let activeTool = TOOLS[0].name;
+      const toolsWrap = document.getElementById("tools-wrap");
+      const toolDetail = document.getElementById("tool-detail");
+
+      function renderTool(name) {
+        activeTool = name;
+        const l = getLang();
+        const t = TOOLS.find((x) => x.name === name) || TOOLS[0];
+        toolsWrap.innerHTML = TOOLS.map((x) =>
+          `<button class="tool-pill${x.name === name ? " active" : ""}" type="button" data-tool="${x.name}">${x.name}</button>`
+        ).join("");
+        toolsWrap.querySelectorAll("[data-tool]").forEach((b) =>
+          b.addEventListener("click", () => renderTool(b.getAttribute("data-tool")))
+        );
+        toolDetail.innerHTML = `<code>${t.name}()</code>${l === "zh" ? t.zh : t.en}`;
+      }
+
+      renderSkill(activeSkill);
+      renderTool(activeTool);
+      updateStatus();
+    })();
+  </script>
+</body>
+</html>
