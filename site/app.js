@@ -1,0 +1,1573 @@
+import * as pdfjsLib from "./assets/vendor/pdfjs/pdf.min.mjs";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = "./assets/vendor/pdfjs/pdf.worker.min.mjs";
+
+/* =========================================================================
+ * Constants: 8 Real Reading Skills (from content/aireader.js) & Presets
+ * ========================================================================= */
+const SKILLS = [
+  {
+    id: "deep-read", zh: "精读理解", en: "Deep Read",
+    inject: "按结构化精读：先抓研究问题与动机，再方法、主要发现（给出关键数字并 [B<id>] 溯源）、结论与意义、局限；论断都要能回指原文。",
+    chips: [
+      { zh: "总结全文", en: "Summarize", q: "请分【研究问题 / 方法 / 主要发现 / 结论与意义 / 局限】五部分结构化总结这篇论文，每个关键论断用 [B<id>] 溯源，最后用一个 ```svg 图展示整体脉络。" },
+      { zh: "三行摘要", en: "3-Line TL;DR", q: "用三行给出这篇论文的极简摘要：问题、方法、结论各一行，并带 [B<id>] 溯源。" },
+      { zh: "核心贡献", en: "Contributions", q: "这篇论文的核心贡献是什么？逐条列出并 [B<id>] 溯源，可用 [[hl:<id>]] 提议高亮。" },
+      { zh: "方法拆解", en: "Method", q: "它用了什么方法？给出核心设计、公式（LaTeX）与关键模块，并 [B<id>] 溯源。" },
+      { zh: "局限与不足", en: "Limitations", q: "有哪些局限、假设或未来工作？并 [B<id>] 溯源。" },
+    ],
+  },
+  {
+    id: "peer-review", zh: "同行评审", en: "Peer Review",
+    inject: "以顶会（NeurIPS/ICML/ACL）审稿人的标准写评审：贡献小结；优点 S1/S2；缺点 W1/W2；6 维评分（1–5）；给作者的问题；总体 Accept/Weak Accept/Borderline/Weak Reject/Reject + 置信度。每条意见用 [B<id>] 溯源。",
+    chips: [
+      { zh: "评审总览", en: "Full Review", q: "按顶会同行评审格式给出完整评审：贡献小结、优点(S)、缺点(W)、6 维方法评分表、给作者的问题、总体结论与置信度。" },
+      { zh: "优点 (S)", en: "Strengths", q: "列出主要优点 S1/S2/S3…，每条指明位置 [B<id>] 和重要性。" },
+      { zh: "缺点 (W)", en: "Weaknesses", q: "列出主要缺点/隐患 W1/W2/W3…，每条指明 [B<id>]、问题原因与改进建议。" },
+      { zh: "给作者的问题", en: "Questions", q: "列出 4 个最该向作者澄清的问题，并指出对应原文 [B<id>]。" },
+    ],
+  },
+  {
+    id: "three-pass", zh: "三遍速读", en: "Three-Pass",
+    inject: "遵循 Keshav《How to Read a Paper》三遍法：第一遍鸟瞰判断 5C；第二遍抓要点与图表体检；第三遍挑战每个关键假设。",
+    chips: [
+      { zh: "第一遍 5C", en: "Pass 1 (5Cs)", q: "用 Keshav 第一遍法鸟瞰本文：给出 5C（类型/背景/正确性/贡献/清晰度）判断。" },
+      { zh: "第二遍要点", en: "Pass 2", q: "用 Keshav 第二遍法：抓取核心证据与图表关键数字，逐条 [B<id>] 溯源。" },
+      { zh: "第三遍质疑", en: "Pass 3", q: "用 Keshav 第三遍法：挑战每个关键假设，指出缺乏证据处。" },
+    ],
+  },
+  {
+    id: "survey", zh: "领域综述", en: "Survey",
+    inject: "把这篇论文放到研究领域里看，必要时调用 lookup_paper / find_references / related_papers 查询引文图，说明定位、增量与空白。",
+    chips: [
+      { zh: "参考文献脉络", en: "References", q: "调用 find_references 并结合正文说明这篇论文基于哪些核心工作。" },
+      { zh: "本文定位", en: "Positioning", q: "用一段话说清本文相对已有工作的独特定位与增量贡献。" },
+      { zh: "后续方向", en: "Follow-ups", q: "调用 related_papers 并基于本文局限讨论值得做的后续方向。" },
+    ],
+  },
+  {
+    id: "reproduce", zh: "可复现复刻", en: "Reproduce",
+    inject: "从复现角度核对数据集、预处理、模型结构与超参、训练设置与算力、评测协议、代码可得性，并 [B<id>] 溯源。",
+    chips: [
+      { zh: "复现清单", en: "Checklist", q: "列一张复现清单（数据/超参/算力/评测/代码），逐项标明原文是否给出并 [B<id>] 溯源。" },
+      { zh: "缺失信息", en: "Missing Info", q: "要复现本文还缺哪些关键信息？" },
+    ],
+  },
+  {
+    id: "redteam", zh: "批判红队", en: "Red Team",
+    inject: "专挑混淆变量、不公平对比、cherry-picking 与过度声明，区分有依据的质疑与吹毛求疵，每条 [B<id>] 溯源。",
+    chips: [
+      { zh: "找漏洞", en: "Find Flaws", q: "找出方法与实验里最站不住脚之处，逐条 [B<id>] 溯源。" },
+      { zh: "过度声明", en: "Over-claims", q: "哪些结论强于证据支撑？请用 [B<id>] 指明原文。" },
+    ],
+  },
+  {
+    id: "tutor", zh: "导师讲解", en: "Tutor",
+    inject: "像导师给初学者讲解：先讲背景与直觉类比，少堆术语，用具体例子走一遍方法。",
+    chips: [
+      { zh: "讲直觉", en: "Intuition", q: "用直觉或生活类比解释本文的核心想法，尽量不用公式术语。" },
+      { zh: "术语表", en: "Glossary", q: "列出理解本文最关键的术语，每个一句话通俗解释。" },
+    ],
+  },
+  {
+    id: "quick", zh: "速览", en: "Quick Scan",
+    inject: "极简输出，只给最核心要点，不展开、不客套。",
+    chips: [
+      { zh: "三句话", en: "3 Sentences", q: "用三句话说清：问题、做法、结论。" },
+      { zh: "关键数字", en: "Key Numbers", q: "列出本文最重要的实验数字并 [B<id>] 溯源。" },
+    ],
+  },
+];
+
+const PROVIDER_PRESETS = [
+  { id: "openrouter", label: "OpenRouter (CORS ✓)", format: "openai-chat", url: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-4" },
+  { id: "anthropic", label: "Anthropic (Direct ✓)", format: "anthropic", url: "https://api.anthropic.com", model: "claude-sonnet-4-20250514" },
+  { id: "gemini", label: "Gemini (CORS ✓)", format: "openai-chat", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
+  { id: "openai", label: "OpenAI Responses", format: "openai-responses", url: "https://api.openai.com/v1", model: "gpt-4.1-mini" },
+  { id: "ollama", label: "Ollama Local", format: "openai-chat", url: "http://localhost:11434/v1", model: "qwen3:8b" },
+];
+
+const DEFAULT_CFG = {
+  format: "auto",
+  url: "https://openrouter.ai/api/v1",
+  key: "",
+  model: "anthropic/claude-sonnet-4",
+  outputLang: "中文",
+  temp: "",
+  maxChars: 80000,
+  serper: "",
+};
+
+/* =========================================================================
+ * State
+ * ========================================================================= */
+const state = {
+  lang: "zh",
+  theme: "journal",
+  skill: "deep-read",
+  cfg: loadJson("zair_cfg_v1", DEFAULT_CFG),
+  pdfDoc: null,
+  docKey: "ernie5",
+  docTitle: "ERNIE 5.0 Technical Report",
+  arxivId: "2602.04705",
+  numPages: 0,
+  scale: 1.15,
+  pageViews: new Map(), // page -> { wrap, canvas, textLayerEl, hlLayer, viewport, rendered, renderTask }
+  blocks: [], // [{ id, page, text, rects:[{x,y,w,h}] }] normalized 0..1
+  blockById: new Map(),
+  sections: [], // [{ index, title, page, startBlock, endBlock }]
+  annotations: [], // [{ id, blockId?, page, rects, cat, text, source: 'ai'|'user', ts }]
+  messages: [], // { role, content, images?, meta?, proposals? }
+  attachments: [], // { type:'quote'|'image', text?, dataUrl?, page? }
+  cropMode: false,
+  searchHits: [],
+  searchIdx: -1,
+  streaming: false,
+  abortCtrl: null,
+  s2Cache: new Map(),
+  selText: "",
+  selInfo: null,
+  observer: null,
+};
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => [...document.querySelectorAll(s)];
+
+function loadJson(k, fallback) {
+  try { const v = localStorage.getItem(k); return v ? { ...fallback, ...JSON.parse(v) } : structuredClone(fallback); }
+  catch { return structuredClone(fallback); }
+}
+function saveJson(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
+function t(zh, en) { return state.lang === "zh" ? zh : en; }
+
+/* =========================================================================
+ * Sanitizers (Markdown / KaTeX / Inline SVG)
+ * ========================================================================= */
+function sanitizeSvg(raw) {
+  const doc = new DOMParser().parseFromString(raw, "image/svg+xml");
+  const svg = doc.querySelector("svg");
+  if (!svg) return "";
+  svg.querySelectorAll("script,foreignObject,iframe,object,embed").forEach((n) => n.remove());
+  svg.querySelectorAll("*").forEach((el) => {
+    for (const attr of [...el.attributes]) {
+      const n = attr.name.toLowerCase();
+      if (n.startsWith("on") || (/^(href|xlink:href)$/.test(n) && /^\s*javascript:/i.test(attr.value))) {
+        el.removeAttribute(attr.name);
+      }
+    }
+  });
+  return svg.outerHTML;
+}
+
+function sanitizeHtml(html) {
+  const doc = new DOMParser().parseFromString(html, "text/html");
+  doc.querySelectorAll("script,iframe,object,embed,link,style").forEach((n) => n.remove());
+  doc.querySelectorAll("*").forEach((el) => {
+    for (const attr of [...el.attributes]) {
+      const n = attr.name.toLowerCase();
+      if (n.startsWith("on") || (/^(href|src)$/.test(n) && /^\s*javascript:/i.test(attr.value))) {
+        el.removeAttribute(attr.name);
+      }
+    }
+    if (el.tagName === "A") { el.setAttribute("target", "_blank"); el.setAttribute("rel", "noopener"); }
+  });
+  return doc.body.innerHTML;
+}
+
+function renderRich(text) {
+  const svgs = [];
+  let s = String(text || "").replace(/```svg\s*([\s\S]*?)```/gi, (_, code) => {
+    svgs.push(sanitizeSvg(code));
+    return `%%ZAIR_SVG_${svgs.length - 1}%%`;
+  });
+
+  // Protect KaTeX display & inline math before marked
+  const maths = [];
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_, m) => {
+    maths.push({ tex: m, display: true });
+    return `%%ZAIR_MATH_${maths.length - 1}%%`;
+  });
+  s = s.replace(/(^|[^\\$])\$([^\n$]+?)\$/g, (_, pre, m) => {
+    maths.push({ tex: m, display: false });
+    return `${pre}%%ZAIR_MATH_${maths.length - 1}%%`;
+  });
+
+  // Collect [[hl:id]] and [[note:id|text]]
+  const props = [];
+  s = s.replace(/\[\[(hl|note):(\d+)(?:\|([^\]]*))?\]\]/g, (_, kind, bid, note) => {
+    const id = Number(bid);
+    props.push({ kind, blockId: id, note: note || "" });
+    return `%%ZAIR_PROP_${props.length - 1}%%`;
+  });
+
+  // [B<id>] -> clickable citation pill
+  s = s.replace(/\[B(\d+)(?:\s+p\d+)?\]/g, (_, bid) => {
+    const id = Number(bid);
+    const blk = state.blockById.get(id);
+    const lbl = blk ? `p${blk.page}` : `B${id}`;
+    return `%%ZAIR_CITE_${id}_${lbl}%%`;
+  });
+
+  let html = window.marked ? window.marked.parse(s, { breaks: true, gfm: true }) : esc(s).replace(/\n/g, "<br>");
+  html = sanitizeHtml(html);
+
+  // Restore math
+  html = html.replace(/%%ZAIR_MATH_(\d+)%%/g, (_, i) => {
+    const item = maths[Number(i)];
+    if (!item || !window.katex) return esc(item?.tex || "");
+    try { return window.katex.renderToString(item.tex, { displayMode: item.display, throwOnError: false }); }
+    catch { return esc(item.tex); }
+  });
+
+  // Restore SVG
+  html = html.replace(/%%ZAIR_SVG_(\d+)%%/g, (_, i) => svgs[Number(i)] || "");
+
+  // Restore citation pills
+  html = html.replace(/%%ZAIR_CITE_(\d+)_([^%]+)%%/g, (_, id, lbl) =>
+    `<button type="button" class="cite-badge" data-jump-block="${id}" title="Jump to B${id}">${esc(lbl)}</button>`
+  );
+
+  // Restore annotation proposals
+  html = html.replace(/%%ZAIR_PROP_(\d+)%%/g, (_, i) => {
+    const p = props[Number(i)];
+    const blk = state.blockById.get(p.blockId);
+    const applied = state.annotations.some((a) => a.blockId === p.blockId && a.source === "ai");
+    const pg = blk ? `p${blk.page}` : `B${p.blockId}`;
+    const label = p.kind === "hl"
+      ? (applied ? `✓ ${pg} · ✕` : `+ ${t("高亮", "Highlight")} ${pg}`)
+      : (applied ? `✓ ${pg} · ✕` : `+ ${t("批注", "Note")} ${pg}`);
+    return `<button type="button" class="anno-prop${applied ? " applied" : ""}" data-prop-kind="${p.kind}" data-prop-block="${p.blockId}" data-prop-note="${esc(p.note)}">${esc(label)}</button>`;
+  });
+
+  return html;
+}
+
+/* =========================================================================
+ * Real PDF.js Loading, Coordinate Block Extraction & Outline Detection
+ * ========================================================================= */
+async function loadPdfFromUrl(url, titleHint, docKey, arxivId = "") {
+  setLoading(t(`正在加载 ${titleHint || url}…`, `Loading ${titleHint || url}…`));
+  try {
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const buf = await resp.arrayBuffer();
+    await openPdfBytes(new Uint8Array(buf), titleHint || url.split("/").pop(), docKey, arxivId);
+  } catch (err) {
+    setLoading(`Failed to load PDF: ${err.message}`);
+  }
+}
+
+async function openPdfBytes(bytes, title, docKey, arxivId = "") {
+  if (state.pdfDoc) { try { await state.pdfDoc.destroy(); } catch {} }
+  if (state.observer) { state.observer.disconnect(); state.observer = null; }
+
+  state.docKey = docKey;
+  state.docTitle = title;
+  state.arxivId = arxivId || (title.match(/(\d{4}\.\d{4,5})/)?.[1] || "");
+  state.pageViews.clear();
+  state.blocks = [];
+  state.blockById.clear();
+  state.sections = [];
+  state.messages = [];
+  state.attachments = [];
+  state.searchHits = [];
+  state.searchIdx = -1;
+  state.annotations = loadAnnotations(docKey);
+
+  const loadingTask = pdfjsLib.getDocument({ data: bytes });
+  const pdf = await loadingTask.promise;
+  state.pdfDoc = pdf;
+  state.numPages = pdf.numPages;
+
+  // Read metadata title if available
+  try {
+    const meta = await pdf.getMetadata();
+    if (meta?.info?.Title && meta.info.Title.length > 3 && !meta.info.Title.toLowerCase().includes("untitled")) {
+      state.docTitle = meta.info.Title;
+    }
+  } catch {}
+
+  $("#pg-total").textContent = `/ ${pdf.numPages}`;
+  $("#pg-input").max = String(pdf.numPages);
+  $("#pg-input").value = "1";
+  $("#doc-title-bar").textContent = state.docTitle;
+  updateAnnoCount();
+
+  await buildPageShells(pdf);
+  await extractBlocks(pdf);
+  renderWorkspace();
+}
+
+function setLoading(msg) {
+  $("#pdf-scroll").innerHTML = `<div class="pdf-loading">${esc(msg)}</div>`;
+}
+
+async function buildPageShells(pdf) {
+  const scroll = $("#pdf-scroll");
+  scroll.innerHTML = "";
+
+  // Use page 1 viewport as base fit calculation
+  const p1 = await pdf.getPage(1);
+  const v1 = p1.getViewport({ scale: 1 });
+  const availW = Math.max(320, scroll.clientWidth - 40);
+  state.scale = Math.min(1.45, Math.max(0.75, availW / v1.width));
+  $("#zoom-label").textContent = `${Math.round(state.scale * 100)}%`;
+
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pg = await pdf.getPage(i);
+    const vp = pg.getViewport({ scale: state.scale });
+    const wrap = document.createElement("div");
+    wrap.className = "pdf-page-wrap";
+    wrap.dataset.page = String(i);
+    wrap.style.width = `${Math.floor(vp.width)}px`;
+    wrap.style.height = `${Math.floor(vp.height)}px`;
+
+    const canvas = document.createElement("canvas");
+    const textLayerEl = document.createElement("div");
+    textLayerEl.className = "textLayer";
+    textLayerEl.style.setProperty("--scale-factor", String(state.scale));
+
+    const hlLayer = document.createElement("div");
+    hlLayer.className = "hl-layer";
+
+    const tag = document.createElement("span");
+    tag.className = "pdf-page-tag";
+    tag.textContent = `p.${i}`;
+
+    wrap.append(canvas, textLayerEl, hlLayer, tag);
+    bindCropOnPage(wrap, i);
+    scroll.appendChild(wrap);
+
+    state.pageViews.set(i, { wrap, canvas, textLayerEl, hlLayer, pageObj: pg, viewport: vp, rendered: false });
+  }
+
+  // Lazy render visible pages with IntersectionObserver
+  state.observer = new IntersectionObserver((entries) => {
+    for (const ent of entries) {
+      if (ent.isIntersecting) {
+        const pnum = Number(ent.target.dataset.page);
+        renderPage(pnum);
+      }
+    }
+  }, { root: scroll, rootMargin: "600px 0px" });
+
+  for (const pv of state.pageViews.values()) state.observer.observe(pv.wrap);
+  // Immediately render page 1 & 2
+  await renderPage(1);
+  if (pdf.numPages >= 2) renderPage(2);
+
+  // Sync current page number on scroll
+  scroll.onscroll = () => {
+    const mid = scroll.scrollTop + 120;
+    for (const [pnum, pv] of state.pageViews) {
+      if (pv.wrap.offsetTop + pv.wrap.offsetHeight >= mid) {
+        $("#pg-input").value = String(pnum);
+        break;
+      }
+    }
+  };
+}
+
+async function renderPage(pnum) {
+  const pv = state.pageViews.get(pnum);
+  if (!pv || pv.rendered || pv.rendering) return;
+  pv.rendering = true;
+  try {
+    const vp = pv.pageObj.getViewport({ scale: state.scale });
+    pv.viewport = vp;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    pv.wrap.style.width = `${Math.floor(vp.width)}px`;
+    pv.wrap.style.height = `${Math.floor(vp.height)}px`;
+    pv.canvas.width = Math.floor(vp.width * dpr);
+    pv.canvas.height = Math.floor(vp.height * dpr);
+    pv.canvas.style.width = `${Math.floor(vp.width)}px`;
+    pv.canvas.style.height = `${Math.floor(vp.height)}px`;
+
+    const ctx = pv.canvas.getContext("2d");
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    await pv.pageObj.render({
+      canvasContext: ctx,
+      viewport: vp,
+      transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
+    }).promise;
+
+    // Text layer for genuine selection + search
+    pv.textLayerEl.innerHTML = "";
+    pv.textLayerEl.style.setProperty("--scale-factor", String(state.scale));
+    const tc = await pv.pageObj.getTextContent();
+    const tl = new pdfjsLib.TextLayer({ textContentSource: tc, container: pv.textLayerEl, viewport: vp });
+    await tl.render();
+
+    pv.rendered = true;
+    paintPageHighlights(pnum);
+  } catch {} finally {
+    pv.rendering = false;
+  }
+}
+
+async function rezoom(newScale) {
+  state.scale = Math.min(2.4, Math.max(0.55, newScale));
+  $("#zoom-label").textContent = `${Math.round(state.scale * 100)}%`;
+  if (!state.pdfDoc) return;
+  for (const [pnum, pv] of state.pageViews) {
+    pv.rendered = false;
+    const vp = pv.pageObj.getViewport({ scale: state.scale });
+    pv.viewport = vp;
+    pv.wrap.style.width = `${Math.floor(vp.width)}px`;
+    pv.wrap.style.height = `${Math.floor(vp.height)}px`;
+    pv.hlLayer.innerHTML = "";
+  }
+  const cur = Number($("#pg-input").value) || 1;
+  await renderPage(cur);
+  if (cur + 1 <= state.numPages) renderPage(cur + 1);
+  if (cur - 1 >= 1) renderPage(cur - 1);
+}
+
+/* Extract real paragraph blocks with normalized [0..1] bbox rects */
+async function extractBlocks(pdf) {
+  const blocks = [];
+  let bid = 1;
+  const maxExtract = Math.min(pdf.numPages, 60);
+
+  for (let p = 1; p <= maxExtract; p++) {
+    const pg = await pdf.getPage(p);
+    const vp = pg.getViewport({ scale: 1 });
+    const tc = await pg.getTextContent();
+
+    // Group items into visual lines by baseline Y
+    const lines = [];
+    for (const item of tc.items) {
+      if (!item.str || !item.str.trim()) continue;
+      const x = item.transform[4];
+      const y = vp.height - item.transform[5];
+      const h = Math.max(6, Math.abs(item.height || item.transform[3] || 10));
+      const w = Math.max(2, item.width || 0);
+      let line = lines.find((l) => Math.abs(l.y - y) < Math.max(3.5, h * 0.45));
+      if (!line) {
+        line = { y, minX: x, maxX: x + w, minY: y - h, maxY: y + 2, h, parts: [] };
+        lines.push(line);
+      }
+      line.parts.push({ x, str: item.str });
+      line.minX = Math.min(line.minX, x);
+      line.maxX = Math.max(line.maxX, x + w);
+      line.minY = Math.min(line.minY, y - h);
+      line.maxY = Math.max(line.maxY, y + 2);
+      line.h = Math.max(line.h, h);
+    }
+    lines.sort((a, b) => a.y - b.y);
+
+    // Group nearby lines into paragraphs
+    let cur = null;
+    for (const line of lines) {
+      line.parts.sort((a, b) => a.x - b.x);
+      const text = line.parts.map((pt) => pt.str).join(" ").replace(/\s+/g, " ").trim();
+      if (!text) continue;
+      const gap = cur ? line.minY - cur.maxY : 999;
+      const sameCol = cur && Math.abs(line.minX - cur.minX) < 110;
+      const tooLong = cur && cur.text.length > 520;
+      if (cur && gap >= -6 && gap <= line.h * 0.95 && sameCol && !tooLong) {
+        cur.text += " " + text;
+        cur.minX = Math.min(cur.minX, line.minX);
+        cur.maxX = Math.max(cur.maxX, line.maxX);
+        cur.maxY = Math.max(cur.maxY, line.maxY);
+        cur.rects.push({ x: line.minX / vp.width, y: line.minY / vp.height, w: (line.maxX - line.minX) / vp.width, h: (line.maxY - line.minY) / vp.height });
+      } else {
+        if (cur && cur.text.length >= 16) blocks.push(cur);
+        cur = {
+          id: bid++,
+          page: p,
+          text,
+          maxH: line.h,
+          minX: line.minX,
+          maxX: line.maxX,
+          minY: line.minY,
+          maxY: line.maxY,
+          rects: [{ x: line.minX / vp.width, y: line.minY / vp.height, w: (line.maxX - line.minX) / vp.width, h: (line.maxY - line.minY) / vp.height }],
+        };
+      }
+    }
+    if (cur && cur.text.length >= 16) blocks.push(cur);
+  }
+
+  state.blocks = blocks.map((b) => ({ id: b.id, page: b.page, text: b.text, rects: mergeRects(b.rects), maxH: b.maxH }));
+  state.blockById = new Map(state.blocks.map((b) => [b.id, b]));
+
+  // Infer section outline heuristically (matches numbered academic headings / Abstract / Conclusion / References)
+  const sections = [];
+  const headRe = /^(?:abstract|introduction|related work|background|method(?:s|ology)?|architecture|approach|experiments?|evaluation|results?|discussion|limitations?|conclusion(?:s)?|references|appendix|\d+(?:\.\d+)?\s+[A-Z][\w\s:\-]{2,56})$/i;
+  for (const b of state.blocks) {
+    if (b.text.length <= 72 && headRe.test(b.text.trim())) {
+      sections.push({ index: sections.length, title: b.text.trim(), page: b.page, startBlock: b.id, endBlock: b.id });
+    }
+  }
+  if (!sections.length) {
+    for (let p = 1; p <= Math.min(pdf.numPages, 25); p++) {
+      const first = state.blocks.find((b) => b.page === p);
+      if (first) sections.push({ index: sections.length, title: `Page ${p}`, page: p, startBlock: first.id, endBlock: first.id });
+    }
+  }
+  for (let i = 0; i < sections.length; i++) {
+    sections[i].endBlock = i + 1 < sections.length ? sections[i + 1].startBlock - 1 : (state.blocks.at(-1)?.id || sections[i].startBlock);
+  }
+  state.sections = sections;
+
+  const totalChars = state.blocks.reduce((n, b) => n + b.text.length, 0);
+  $("#ctx-info").textContent = `${state.blocks.length} blocks · ${Math.round(totalChars / 1000)}k chars`;
+}
+
+function mergeRects(rects) {
+  if (!rects.length) return [];
+  const minX = Math.min(...rects.map((r) => r.x));
+  const maxX = Math.max(...rects.map((r) => r.x + r.w));
+  const minY = Math.min(...rects.map((r) => r.y));
+  const maxY = Math.max(...rects.map((r) => r.y + r.h));
+  return [{ x: Math.max(0, minX - 0.004), y: Math.max(0, minY - 0.002), w: Math.min(1, maxX - minX + 0.008), h: Math.min(1, maxY - minY + 0.004) }];
+}
+
+function jumpToBlock(blockId) {
+  const b = state.blockById.get(Number(blockId));
+  if (!b) return;
+  scrollToPage(b.page, b.rects[0]?.y || 0).then(() => {
+    const pv = state.pageViews.get(b.page);
+    if (!pv) return;
+    for (const r of b.rects) {
+      const box = document.createElement("div");
+      box.className = "hl-box cat-jump";
+      Object.assign(box.style, { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+      pv.hlLayer.appendChild(box);
+      setTimeout(() => box.remove(), 1450);
+    }
+  });
+}
+
+async function scrollToPage(pnum, fracY = 0) {
+  const p = Math.max(1, Math.min(state.numPages || 1, pnum));
+  const pv = state.pageViews.get(p);
+  if (!pv) return;
+  const scroll = $("#pdf-scroll");
+  scroll.scrollTo({ top: Math.max(0, pv.wrap.offsetTop + pv.wrap.offsetHeight * fracY - 80), behavior: "smooth" });
+  $("#pg-input").value = String(p);
+  await renderPage(p);
+}
+
+/* =========================================================================
+ * Annotations (Coordinate-mapped, persisted in localStorage)
+ * ========================================================================= */
+function loadAnnotations(docKey) {
+  try { return JSON.parse(localStorage.getItem(`zair_annos_${docKey}`) || "[]"); }
+  catch { return []; }
+}
+function saveAnnotations() {
+  try { localStorage.setItem(`zair_annos_${state.docKey}`, JSON.stringify(state.annotations)); } catch {}
+  updateAnnoCount();
+}
+function updateAnnoCount() { $("#anno-count").textContent = String(state.annotations.length); }
+
+function paintPageHighlights(pnum) {
+  const pv = state.pageViews.get(pnum);
+  if (!pv) return;
+  pv.hlLayer.innerHTML = "";
+  const list = state.annotations.filter((a) => a.page === pnum);
+  for (const a of list) {
+    for (const r of a.rects || []) {
+      const box = document.createElement("div");
+      box.className = `hl-box cat-${a.cat || "user"}`;
+      box.title = `[${a.cat || "user"}] ${a.text || ""}`;
+      Object.assign(box.style, { left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+      box.onclick = (e) => { e.stopPropagation(); openAnnosModal(); };
+      pv.hlLayer.appendChild(box);
+    }
+  }
+}
+
+function addBlockAnnotation(blockId, cat = "contribution", note = "", source = "ai") {
+  const blk = state.blockById.get(Number(blockId));
+  if (!blk) return false;
+  if (state.annotations.some((a) => a.blockId === blk.id && a.source === source)) return false;
+  state.annotations.push({
+    id: `a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    blockId: blk.id,
+    page: blk.page,
+    rects: blk.rects,
+    cat,
+    text: note || blk.text.slice(0, 140),
+    source,
+    ts: Date.now(),
+  });
+  saveAnnotations();
+  paintPageHighlights(blk.page);
+  return true;
+}
+
+function removeBlockAnnotations(blockId) {
+  const pages = new Set(state.annotations.filter((a) => a.blockId === Number(blockId)).map((a) => a.page));
+  state.annotations = state.annotations.filter((a) => a.blockId !== Number(blockId));
+  saveAnnotations();
+  for (const p of pages) paintPageHighlights(p);
+}
+
+/* =========================================================================
+ * Crop Figure Tool (Real PDF.js Canvas Snapshot -> Multimodal Attachment)
+ * ========================================================================= */
+function bindCropOnPage(wrap, pnum) {
+  let startX = 0, startY = 0, rectEl = null, overlay = null;
+  wrap.addEventListener("pointerdown", (e) => {
+    if (!state.cropMode) return;
+    e.preventDefault();
+    const r = wrap.getBoundingClientRect();
+    startX = e.clientX - r.left;
+    startY = e.clientY - r.top;
+    rectEl = document.createElement("div");
+    rectEl.className = "crop-rect";
+    overlay = document.createElement("div");
+    overlay.className = "crop-overlay";
+    overlay.appendChild(rectEl);
+    wrap.appendChild(overlay);
+    const onMove = (ev) => {
+      const cx = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+      const cy = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+      Object.assign(rectEl.style, { left: `${Math.min(startX, cx)}px`, top: `${Math.min(startY, cy)}px`, width: `${Math.abs(cx - startX)}px`, height: `${Math.abs(cy - startY)}px` });
+    };
+    const onUp = (ev) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      const cx = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+      const cy = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+      const x = Math.min(startX, cx), y = Math.min(startY, cy), w = Math.abs(cx - startX), h = Math.abs(cy - startY);
+      overlay.remove();
+      setCropMode(false);
+      if (w < 16 || h < 16) return;
+      const pv = state.pageViews.get(pnum);
+      if (!pv?.rendered) return;
+      const dprX = pv.canvas.width / r.width;
+      const dprY = pv.canvas.height / r.height;
+      const out = document.createElement("canvas");
+      out.width = Math.max(1, Math.floor(w * dprX));
+      out.height = Math.max(1, Math.floor(h * dprY));
+      out.getContext("2d").drawImage(pv.canvas, x * dprX, y * dprY, w * dprX, h * dprY, 0, 0, out.width, out.height);
+      const dataUrl = out.toDataURL("image/png");
+      state.attachments.push({ type: "image", dataUrl, page: pnum });
+      renderAttachments();
+      $("#chat-input").focus();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+}
+
+function setCropMode(on) {
+  state.cropMode = on;
+  $("#btn-crop").classList.toggle("active", on);
+  $("#pdf-scroll").style.cursor = on ? "crosshair" : "";
+}
+
+async function capturePageDataUrl(pnum) {
+  await renderPage(pnum);
+  const pv = state.pageViews.get(pnum);
+  if (!pv?.rendered) return null;
+  const maxW = 1024;
+  const scale = Math.min(1, maxW / pv.canvas.width);
+  const out = document.createElement("canvas");
+  out.width = Math.floor(pv.canvas.width * scale);
+  out.height = Math.floor(pv.canvas.height * scale);
+  out.getContext("2d").drawImage(pv.canvas, 0, 0, out.width, out.height);
+  return out.toDataURL("image/jpeg", 0.82);
+}
+
+/* =========================================================================
+ * Real Zero-Key Semantic Scholar API Client (CORS * confirmed live)
+ * ========================================================================= */
+async function s2Lookup(query) {
+  const q = (query || state.arxivId || state.docTitle || "").trim();
+  if (!q) return { error: "No title or arXiv ID available." };
+  const arxivMatch = q.match(/(\d{4}\.\d{4,5})/);
+  const cacheKey = `lookup:${q}`;
+  if (state.s2Cache.has(cacheKey)) return state.s2Cache.get(cacheKey);
+
+  let paper = null;
+  if (arxivMatch) {
+    const r = await fetch(`https://api.semanticscholar.org/graph/v1/paper/ARXIV:${arxivMatch[1]}?fields=paperId,title,authors,year,venue,citationCount,referenceCount,abstract,url,externalIds`);
+    if (r.ok) paper = await r.json();
+  }
+  if (!paper) {
+    const r = await fetch(`https://api.semanticscholar.org/graph/v1/paper/search?query=${encodeURIComponent(q)}&limit=1&fields=paperId,title,authors,year,venue,citationCount,referenceCount,abstract,url,externalIds`);
+    if (r.ok) { const j = await r.json(); paper = j.data?.[0] || null; }
+  }
+  if (!paper) return { error: `Semantic Scholar returned no match for "${q}".` };
+  state.s2Cache.set(cacheKey, paper);
+  return paper;
+}
+
+async function s2References(query) {
+  const p = await s2Lookup(query);
+  if (p.error || !p.paperId) return { error: p.error || "No paperId" };
+  const r = await fetch(`https://api.semanticscholar.org/graph/v1/paper/${p.paperId}/references?limit=15&fields=title,year,venue,citationCount,authors,url,externalIds`);
+  if (!r.ok) return { error: `S2 HTTP ${r.status}` };
+  const j = await r.json();
+  return { paper: p, items: (j.data || []).map((x) => x.citedPaper).filter((x) => x?.title) };
+}
+
+async function s2Citations(query) {
+  const p = await s2Lookup(query);
+  if (p.error || !p.paperId) return { error: p.error || "No paperId" };
+  const r = await fetch(`https://api.semanticscholar.org/graph/v1/paper/${p.paperId}/citations?limit=15&fields=title,year,venue,citationCount,authors,url,externalIds`);
+  if (!r.ok) return { error: `S2 HTTP ${r.status}` };
+  const j = await r.json();
+  return { paper: p, items: (j.data || []).map((x) => x.citingPaper).filter((x) => x?.title) };
+}
+
+/* =========================================================================
+ * Multi-Provider Real LLM Streaming & Tool Calling (OpenAI / Responses / Anthropic)
+ * ========================================================================= */
+function resolveFormat(cfg) {
+  if (cfg.format && cfg.format !== "auto") return cfg.format;
+  const m = (cfg.model || "").toLowerCase();
+  if ((cfg.url || "").includes("anthropic.com") || m.startsWith("claude")) return "anthropic";
+  if ((cfg.url || "").includes("api.openai.com") && /^gpt-5|^o[134]/.test(m)) return "openai-responses";
+  return "openai-chat";
+}
+
+function buildSystemPrompt(skillId) {
+  const sk = SKILLS.find((s) => s.id === skillId) || SKILLS[0];
+  const maxChars = Math.max(4000, Number(state.cfg.maxChars) || 80000);
+  let body = "";
+  for (const b of state.blocks) {
+    const line = `[B${b.id} p${b.page}] ${b.text}\n`;
+    if (body.length + line.length > maxChars) break;
+    body += line;
+  }
+  return `You are AI Reader inside a real browser PDF.js research workbench.
+Output language: ${state.cfg.outputLang || "中文"}.
+Current paper: "${state.docTitle}" (${state.numPages} pages, ${state.blocks.length} blocks).
+
+Citation & annotation protocol:
+- Ground every claim in the paper text below using [B<id>] (e.g. [B12]), which renders as a clickable page badge jumping straight to that PDF block's exact coordinates.
+- To propose a highlight or note button (never mutates library unless clicked), emit [[hl:<id>]] or [[note:<id>|short reason]].
+- Use crisp Markdown, KaTeX ($...$ / $$...$$), and optional \`\`\`svg diagrams when helpful.
+- Avoid filler intros and AI-isms. Be precise, direct, and technical.
+
+【Reading skill: ${sk.zh} / ${sk.en}】
+${sk.inject}
+
+--- PAPER BLOCKS ---
+${body}`;
+}
+
+const TOOL_DEFS = [
+  { name: "list_sections", description: "List extracted paper section headings with page and block ranges.", parameters: { type: "object", properties: {} } },
+  { name: "read_section", description: "Read [B<id> p<page>] blocks for a section index.", parameters: { type: "object", properties: { index: { type: "integer" } }, required: ["index"] } },
+  { name: "highlight", description: "Paint a native highlight + short note on a PDF block by id.", parameters: { type: "object", properties: { id: { type: "integer" }, category: { type: "string", enum: ["contribution", "method", "result", "limitation", "keyterm"] }, reason: { type: "string" } }, required: ["id", "category"] } },
+  { name: "lookup_paper", description: "Query Semantic Scholar metadata by title/arXiv (empty = current paper).", parameters: { type: "object", properties: { query: { type: "string" } } } },
+  { name: "find_references", description: "List references via Semantic Scholar.", parameters: { type: "object", properties: { query: { type: "string" } } } },
+  { name: "related_papers", description: "List citing/follow-up papers via Semantic Scholar.", parameters: { type: "object", properties: { query: { type: "string" } } } },
+  { name: "view_page", description: "Render a PDF page number as an image URL info.", parameters: { type: "object", properties: { page: { type: "integer" } }, required: ["page"] } },
+];
+
+async function executeTool(name, args = {}) {
+  if (name === "list_sections") {
+    return JSON.stringify(state.sections);
+  }
+  if (name === "read_section") {
+    const s = state.sections[Number(args.index)];
+    if (!s) return JSON.stringify({ error: "Section index not found." });
+    const rows = state.blocks.filter((b) => b.id >= s.startBlock && b.id <= s.endBlock).slice(0, 40)
+      .map((b) => `[B${b.id} p${b.page}] ${b.text}`);
+    return rows.join("\n").slice(0, 14000);
+  }
+  if (name === "highlight") {
+    const ok = addBlockAnnotation(args.id, args.category || "contribution", args.reason || "", "ai");
+    if (ok) jumpToBlock(args.id);
+    return JSON.stringify({ ok, blockId: args.id, page: state.blockById.get(Number(args.id))?.page || null });
+  }
+  if (name === "lookup_paper") return JSON.stringify(await s2Lookup(args.query));
+  if (name === "find_references") return JSON.stringify(await s2References(args.query));
+  if (name === "related_papers") return JSON.stringify(await s2Citations(args.query));
+  if (name === "view_page") {
+    const p = Number(args.page) || 1;
+    await scrollToPage(p);
+    const blks = state.blocks.filter((b) => b.page === p).map((b) => `[B${b.id} p${p}] ${b.text}`).join("\n");
+    return blks.slice(0, 8000);
+  }
+  return JSON.stringify({ error: `Unknown tool: ${name}` });
+}
+
+function normalizeBase(url) {
+  let u = (url || "").trim().replace(/\/+$/, "");
+  if (!u) return "";
+  if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
+  return u;
+}
+
+async function callLlmStream({ system, messages, tools, onDelta, signal }) {
+  const cfg = state.cfg;
+  const fmt = resolveFormat(cfg);
+  const base = normalizeBase(cfg.url);
+  const tempVal = cfg.temp !== "" && !Number.isNaN(Number(cfg.temp)) ? Number(cfg.temp) : null;
+
+  if (fmt === "anthropic") {
+    const endpoint = base.endsWith("/v1") ? `${base}/messages` : `${base}/v1/messages`;
+    const body = {
+      model: cfg.model,
+      max_tokens: 4096,
+      stream: true,
+      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
+      messages: messages.map((m) => {
+        if (m.role === "user" && m.images?.length) {
+          return {
+            role: "user",
+            content: [
+              ...m.images.map((u) => {
+                const [, mime, data] = u.match(/^data:(.*?);base64,(.*)$/) || [];
+                return { type: "image", source: { type: "base64", media_type: mime || "image/png", data: data || "" } };
+              }),
+              { type: "text", text: m.content },
+            ],
+          };
+        }
+        return { role: m.role === "assistant" ? "assistant" : "user", content: m.content };
+      }),
+    };
+    if (tempVal !== null) body.temperature = tempVal;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": cfg.key,
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true",
+      },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 260)}`);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", full = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n"); buf = lines.pop() || "";
+      for (const ln of lines) {
+        if (!ln.startsWith("data:")) continue;
+        const raw = ln.slice(5).trim();
+        if (!raw || raw === "[DONE]") continue;
+        try {
+          const ev = JSON.parse(raw);
+          const txt = ev.delta?.text;
+          if (txt) { full += txt; onDelta(full); }
+        } catch {}
+      }
+    }
+    return { text: full, toolCalls: [] };
+  }
+
+  if (fmt === "openai-responses") {
+    const endpoint = base.endsWith("/v1") ? `${base}/responses` : `${base}/v1/responses`;
+    const body = {
+      model: cfg.model,
+      stream: true,
+      instructions: system,
+      input: messages.map((m) => ({ role: m.role, content: m.content })),
+    };
+    if (tempVal !== null) body.temperature = tempVal;
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` },
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 260)}`);
+    const reader = res.body.getReader();
+    const dec = new TextDecoder();
+    let buf = "", full = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      const lines = buf.split("\n"); buf = lines.pop() || "";
+      for (const ln of lines) {
+        if (!ln.startsWith("data:")) continue;
+        const raw = ln.slice(5).trim();
+        if (!raw || raw === "[DONE]") continue;
+        try {
+          const ev = JSON.parse(raw);
+          if (ev.type === "response.output_text.delta" && ev.delta) { full += ev.delta; onDelta(full); }
+        } catch {}
+      }
+    }
+    return { text: full, toolCalls: [] };
+  }
+
+  // OpenAI Chat Completions (OpenRouter, Gemini compat, Ollama, DeepSeek, etc.)
+  const endpoint = /\/v1$|\/openai$/.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
+  const oaiMsgs = [{ role: "system", content: system }];
+  for (const m of messages) {
+    if (m.role === "user" && m.images?.length) {
+      oaiMsgs.push({
+        role: "user",
+        content: [
+          ...m.images.map((u) => ({ type: "image_url", image_url: { url: u } })),
+          { type: "text", text: m.content },
+        ],
+      });
+    } else if (m.role === "tool") {
+      oaiMsgs.push({ role: "tool", tool_call_id: m.tool_call_id, content: m.content });
+    } else if (m.tool_calls) {
+      oaiMsgs.push({ role: "assistant", content: m.content || "", tool_calls: m.tool_calls });
+    } else {
+      oaiMsgs.push({ role: m.role, content: m.content });
+    }
+  }
+  const body = { model: cfg.model, stream: true, messages: oaiMsgs };
+  if (tempVal !== null) body.temperature = tempVal;
+  if (tools?.length) {
+    body.tools = tools.map((td) => ({ type: "function", function: td }));
+  }
+
+  const headers = { "Content-Type": "application/json" };
+  if (cfg.key) headers.Authorization = `Bearer ${cfg.key}`;
+  const res = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body), signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 260)}`);
+
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "", full = "";
+  const tcAcc = {};
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    const lines = buf.split("\n"); buf = lines.pop() || "";
+    for (const ln of lines) {
+      if (!ln.startsWith("data:")) continue;
+      const raw = ln.slice(5).trim();
+      if (!raw || raw === "[DONE]") continue;
+      try {
+        const ev = JSON.parse(raw);
+        const delta = ev.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (delta.content) { full += delta.content; onDelta(full); }
+        if (delta.tool_calls) {
+          for (const tc of delta.tool_calls) {
+            const idx = tc.index ?? 0;
+            if (!tcAcc[idx]) tcAcc[idx] = { id: tc.id || `tc_${idx}`, name: "", args: "" };
+            if (tc.id) tcAcc[idx].id = tc.id;
+            if (tc.function?.name) tcAcc[idx].name += tc.function.name;
+            if (tc.function?.arguments) tcAcc[idx].args += tc.function.arguments;
+          }
+        }
+      } catch {}
+    }
+  }
+  const toolCalls = Object.values(tcAcc).filter((x) => x.name);
+  return { text: full, toolCalls };
+}
+
+function hasKey() {
+  return Boolean((state.cfg.key || "").trim()) || /localhost|127\.0\.0\.1/.test(state.cfg.url || "");
+}
+
+async function sendMessage(rawText) {
+  const txt = (rawText ?? $("#chat-input").value).trim();
+  if (!txt || state.streaming) return;
+  if (!hasKey()) { openSettings(); return; }
+
+  const imgs = state.attachments.filter((a) => a.type === "image").map((a) => a.dataUrl);
+  const quotes = state.attachments.filter((a) => a.type === "quote").map((a) => `> [p${a.page}] ${a.text}`).join("\n");
+  const fullPrompt = quotes ? `${quotes}\n\n${txt}` : txt;
+  state.attachments = [];
+  renderAttachments();
+  $("#chat-input").value = "";
+
+  state.messages.push({ role: "user", content: fullPrompt, images: imgs });
+  appendMsgEl("user", fullPrompt, imgs);
+
+  state.streaming = true;
+  state.abortCtrl = new AbortController();
+  updateSendBtn();
+
+  const startMs = Date.now();
+  const apiMsgs = state.messages.filter((m) => m.role === "user" || m.role === "assistant").map((m) => ({ role: m.role, content: m.content, images: m.images }));
+  const useTools = resolveFormat(state.cfg) === "openai-chat";
+
+  try {
+    for (let round = 0; round < 5; round++) {
+      const bubble = appendStreamingBubble();
+      const res = await callLlmStream({
+        system: buildSystemPrompt(state.skill),
+        messages: apiMsgs,
+        tools: useTools ? TOOL_DEFS : [],
+        signal: state.abortCtrl.signal,
+        onDelta: (cur) => {
+          bubble.innerHTML = renderRich(cur);
+          bindBubbleClicks(bubble);
+          scrollChatBottom();
+        },
+      });
+      if (res.toolCalls?.length) {
+        if (!res.text) bubble.closest(".msg").remove();
+        apiMsgs.push({
+          role: "assistant",
+          content: res.text || "",
+          tool_calls: res.toolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: tc.args || "{}" } })),
+        });
+        for (const tc of res.toolCalls) {
+          let parsed = {};
+          try { parsed = JSON.parse(tc.args || "{}"); } catch {}
+          const out = await executeTool(tc.name, parsed);
+          appendToolLog(tc.name, parsed, out);
+          apiMsgs.push({ role: "tool", tool_call_id: tc.id, content: out });
+        }
+        continue;
+      }
+      const elapsed = ((Date.now() - startMs) / 1000).toFixed(1);
+      bubble.innerHTML = renderRich(res.text || "(empty response)");
+      bindBubbleClicks(bubble);
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
+      meta.textContent = `${state.cfg.model} · ${elapsed}s`;
+      bubble.closest(".msg").appendChild(meta);
+      state.messages.push({ role: "assistant", content: res.text || "" });
+      break;
+    }
+  } catch (err) {
+    appendSystemNotice(`Error: ${err.message}${err.name === "TypeError" ? " (likely CORS blocked — try OpenRouter, Anthropic direct, Gemini, or Ollama)" : ""}`);
+  } finally {
+    state.streaming = false;
+    state.abortCtrl = null;
+    updateSendBtn();
+    scrollChatBottom();
+  }
+}
+
+/* =========================================================================
+ * UI Rendering (Workspace, Messages, Skills, Chips, Modals)
+ * ========================================================================= */
+function renderWorkspace() {
+  const box = $("#ai-messages");
+  box.innerHTML = "";
+  const totalChars = state.blocks.reduce((n, b) => n + b.text.length, 0);
+  const w = document.createElement("div");
+  w.className = "welcome-card";
+  w.innerHTML = `
+    <div class="welcome-title">
+      <span>${esc(state.docTitle.slice(0, 56))}</span>
+      <span class="status-dot${hasKey() ? " live" : ""}"></span>
+    </div>
+    <p class="welcome-sub">${
+      hasKey()
+        ? t(`已连接真实模型 <code>${esc(state.cfg.model)}</code>。点击下方快捷按钮或直接提问，所有回答实时流式生成并映射 PDF 坐标。`, `Connected to live model <code>${esc(state.cfg.model)}</code>. Ask anything or click a quick chip for real streaming answers & coordinate citations.`)
+        : t("当前为<strong>零伪造真实工作台</strong>（未配置 API Key）。你可以立刻使用 PDF.js 阅读、划词、搜索、提取坐标块，以及免 Key 直连 <strong>Semantic Scholar</strong> 查文献；配置自己的 Key 后解锁真实 AI 流式精读与自动批注。", "<strong>100% live workbench</strong> (no API key yet). Read, select, search, browse real coordinate blocks, and query <strong>Semantic Scholar</strong> live with zero key. Add your own key for live LLM streaming & auto-annotation.")
+    }</p>
+    <div class="pdf-stat-grid">
+      <div class="pdf-stat"><div class="k">Pages</div><div class="v">${state.numPages}</div></div>
+      <div class="pdf-stat"><div class="k">PDF Blocks</div><div class="v">${state.blocks.length}</div></div>
+      <div class="pdf-stat"><div class="k">Chars</div><div class="v">${Math.round(totalChars / 1000)}k</div></div>
+    </div>
+    <div class="live-actions">
+      <button class="live-btn" type="button" data-live="s2-info">📚 ${t("论文信息 (S2)", "Metadata (S2)")}</button>
+      <button class="live-btn" type="button" data-live="s2-refs">🔗 ${t("参考文献", "References")}</button>
+      <button class="live-btn" type="button" data-live="s2-cites">↗ ${t("后续引用", "Citations")}</button>
+      <button class="live-btn" type="button" data-live="blocks">📑 ${t("浏览坐标块", "Browse Blocks")}</button>
+      ${hasKey() ? "" : `<button class="live-btn connect" type="button" data-live="connect">⚙ ${t("连接 API Key 开始真聊", "Connect API Key")}</button>`}
+    </div>
+  `;
+  box.appendChild(w);
+  w.querySelectorAll("[data-live]").forEach((b) => b.onclick = () => handleLiveAction(b.dataset.live));
+  renderSkills();
+  updateApiButton();
+}
+
+async function handleLiveAction(kind) {
+  if (kind === "connect") return openSettings();
+  if (kind === "blocks") return showBlockBrowser();
+  const bubble = appendStreamingBubble();
+  bubble.innerHTML = `<span style="color:var(--ink-3)">Querying Semantic Scholar live API…</span>`;
+  scrollChatBottom();
+  try {
+    if (kind === "s2-info") {
+      const p = await s2Lookup();
+      if (p.error) { bubble.textContent = p.error; return; }
+      const authors = (p.authors || []).slice(0, 6).map((a) => a.name).join(", ");
+      bubble.innerHTML = `
+        <div class="s2-paper">
+          <a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.title)}</a>
+          <div class="s2-meta">${esc(p.venue || "arXiv")} · ${esc(p.year || "")} · Cited by ${p.citationCount ?? "—"} · Refs ${p.referenceCount ?? "—"}</div>
+          <p style="font-size:12px;color:var(--ink-2);margin-top:4px">${esc(authors)}${(p.authors || []).length > 6 ? " et al." : ""}</p>
+          ${p.abstract ? `<p style="font-size:12px;margin-top:6px;line-height:1.55">${esc(p.abstract.slice(0, 600))}${p.abstract.length > 600 ? "…" : ""}</p>` : ""}
+        </div>`;
+    } else if (kind === "s2-refs" || kind === "s2-cites") {
+      const res = kind === "s2-refs" ? await s2References() : await s2Citations();
+      if (res.error) { bubble.textContent = res.error; return; }
+      const head = kind === "s2-refs" ? t(`参考文献（Semantic Scholar 实时 · ${res.items.length} 条）`, `References (${res.items.length} live)`) : t(`后续引用（Semantic Scholar 实时 · ${res.items.length} 条）`, `Citations (${res.items.length} live)`);
+      bubble.innerHTML = `<div style="font-weight:700;margin-bottom:6px">${esc(head)}</div>` +
+        (res.items.length ? res.items.map((it) => `
+          <div class="s2-paper">
+            <a href="${esc(it.url || "#")}" target="_blank" rel="noopener">${esc(it.title)}</a>
+            <div class="s2-meta">${esc(it.venue || "")} ${esc(it.year || "")} · Cited ${it.citationCount ?? "—"}</div>
+          </div>`).join("") : `<div style="color:var(--ink-3);font-size:12px">No records returned yet.</div>`);
+    }
+  } catch (e) {
+    bubble.textContent = `Semantic Scholar error: ${e.message}`;
+  }
+  scrollChatBottom();
+}
+
+function showBlockBrowser() {
+  const m = document.createElement("div");
+  m.className = "msg system-card";
+  const b = document.createElement("div");
+  b.className = "msg-bubble";
+  const sample = state.blocks.slice(0, 24);
+  b.innerHTML = `<div style="font-weight:700;margin-bottom:4px">${t(`真实提取的 PDF 文本块（共 ${state.blocks.length} 块，预览前 24 块 — 点击跳页并高亮坐标）`, `Extracted PDF Blocks (${state.blocks.length} total — click any block to jump & highlight)`)}</div>` +
+    sample.map((blk) => `
+      <div class="block-item" data-jump-block="${blk.id}">
+        <div class="bh"><span>[B${blk.id} p${blk.page}]</span><button type="button" class="anno-prop" data-quick-hl="${blk.id}" style="margin:0;padding:1px 6px;font-size:10px">+ ${t("高亮", "Highlight")}</button></div>
+        <p>${esc(blk.text.slice(0, 140))}${blk.text.length > 140 ? "…" : ""}</p>
+      </div>`).join("");
+  m.appendChild(b);
+  $("#ai-messages").appendChild(m);
+  b.querySelectorAll("[data-quick-hl]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const bid = Number(btn.dataset.quickHl);
+      if (btn.classList.contains("applied")) {
+        removeBlockAnnotations(bid);
+        btn.classList.remove("applied");
+        btn.textContent = `+ ${t("高亮", "Highlight")}`;
+      } else {
+        addBlockAnnotation(bid, "user", "", "user");
+        jumpToBlock(bid);
+        btn.classList.add("applied");
+        btn.textContent = `✓ · ✕`;
+      }
+    };
+  });
+  bindBubbleClicks(b);
+  scrollChatBottom();
+}
+
+function appendMsgEl(role, text, images = []) {
+  const wrap = document.createElement("div");
+  wrap.className = `msg ${role}`;
+  for (const img of images) {
+    const im = document.createElement("img");
+    im.className = "msg-img-thumb";
+    im.src = img;
+    wrap.appendChild(im);
+  }
+  const bubble = document.createElement("div");
+  bubble.className = "msg-bubble";
+  bubble.textContent = text;
+  wrap.appendChild(bubble);
+  $("#ai-messages").appendChild(wrap);
+  scrollChatBottom();
+  return bubble;
+}
+
+function appendStreamingBubble() {
+  const wrap = document.createElement("div");
+  wrap.className = "msg assistant";
+  const bubble = document.createElement("div");
+  bubble.className = "msg-bubble";
+  bubble.innerHTML = `<span style="color:var(--ink-3)">…</span>`;
+  wrap.appendChild(bubble);
+  $("#ai-messages").appendChild(wrap);
+  return bubble;
+}
+
+function appendToolLog(name, args, out) {
+  const det = document.createElement("details");
+  det.className = "tool-log";
+  det.innerHTML = `<summary>tool · ${esc(name)}(${esc(JSON.stringify(args))})</summary><pre>${esc(String(out).slice(0, 1200))}</pre>`;
+  $("#ai-messages").appendChild(det);
+}
+
+function appendSystemNotice(txt) {
+  const el = document.createElement("div");
+  el.className = "tool-log";
+  el.style.borderLeftColor = "var(--crimson)";
+  el.style.color = "var(--crimson)";
+  el.textContent = txt;
+  $("#ai-messages").appendChild(el);
+}
+
+function bindBubbleClicks(el) {
+  el.querySelectorAll("[data-jump-block]").forEach((btn) => {
+    btn.onclick = () => jumpToBlock(btn.dataset.jumpBlock);
+  });
+  el.querySelectorAll("[data-prop-block]").forEach((btn) => {
+    btn.onclick = () => {
+      const bid = Number(btn.dataset.propBlock);
+      const kind = btn.dataset.propKind;
+      const note = btn.dataset.propNote || "";
+      const isApplied = btn.classList.contains("applied");
+      const blk = state.blockById.get(bid);
+      const pg = blk ? `p${blk.page}` : `B${bid}`;
+      if (isApplied) {
+        removeBlockAnnotations(bid);
+        btn.classList.remove("applied");
+        btn.textContent = `+ ${kind === "hl" ? t("高亮", "Highlight") : t("批注", "Note")} ${pg}`;
+      } else {
+        addBlockAnnotation(bid, kind === "hl" ? "contribution" : "method", note, "ai");
+        jumpToBlock(bid);
+        btn.classList.add("applied");
+        btn.textContent = `✓ ${pg} · ✕`;
+      }
+    };
+  });
+}
+
+function scrollChatBottom() {
+  const m = $("#ai-messages");
+  m.scrollTop = m.scrollHeight;
+}
+
+function renderSkills() {
+  const sel = $("#skill-select");
+  sel.innerHTML = SKILLS.map((s) => `<option value="${s.id}"${s.id === state.skill ? " selected" : ""}>${state.lang === "zh" ? s.zh : s.en}</option>`).join("");
+  const cur = SKILLS.find((s) => s.id === state.skill) || SKILLS[0];
+  const chips = $("#ai-chips");
+  chips.innerHTML = cur.chips.map((c, i) => `<button class="chip-btn" type="button" data-chip="${i}">${state.lang === "zh" ? c.zh : c.en}</button>`).join("");
+  chips.querySelectorAll("[data-chip]").forEach((b) => {
+    b.onclick = () => sendMessage(cur.chips[Number(b.dataset.chip)].q);
+  });
+}
+
+function renderAttachments() {
+  const strip = $("#attach-strip");
+  strip.innerHTML = state.attachments.map((a, i) =>
+    a.type === "image"
+      ? `<span class="attach-pill"><img src="${a.dataUrl}" alt="" /><span>p${a.page} fig</span><button type="button" data-rm="${i}">✕</button></span>`
+      : `<span class="attach-pill"><span>[p${a.page}] ${esc(a.text.slice(0, 32))}…</span><button type="button" data-rm="${i}">✕</button></span>`
+  ).join("");
+  strip.querySelectorAll("[data-rm]").forEach((b) => {
+    b.onclick = () => { state.attachments.splice(Number(b.dataset.rm), 1); renderAttachments(); };
+  });
+}
+
+function updateApiButton() {
+  const ok = hasKey();
+  $("#api-dot").classList.toggle("live", ok);
+  $("#api-btn-label").textContent = ok ? (state.cfg.model.split("/").pop().slice(0, 18)) : t("连接 API", "API Key");
+}
+
+function updateSendBtn() {
+  const btn = $("#btn-send");
+  if (state.streaming) { btn.classList.add("stop"); btn.textContent = t("停止", "Stop"); }
+  else { btn.classList.remove("stop"); btn.textContent = t("发送", "Send"); }
+}
+
+/* =========================================================================
+ * Share HTML Exporter (Standalone 4-Theme Summary Page)
+ * ========================================================================= */
+function exportShareHtml() {
+  const content = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(state.docTitle)} — AI Reader Notes</title><style>body{max-width:860px;margin:40px auto;padding:0 20px;font:15px/1.7 -apple-system,PingFang SC,sans-serif;background:#f7f4ec;color:#1b1a17}h1{font-family:Georgia,serif;font-size:28px;margin-bottom:8px}.meta{color:#666;font-size:13px;margin-bottom:24px;border-bottom:1px solid #ddd;padding-bottom:12px}.card{background:#fff;border:1px solid #e2ddd2;border-radius:8px;padding:14px 18px;margin:14px 0}.tag{font-family:monospace;font-size:11px;color:#2b6cb0;font-weight:700}</style></head><body><h1>${esc(state.docTitle)}</h1><div class="meta">${state.numPages} pages · ${state.annotations.length} annotations · Exported from AI Reader Web Workbench</div><h2>Annotations</h2>${state.annotations.map((a) => `<div class="card"><div class="tag">p.${a.page} · ${esc(a.cat)} (${esc(a.source)})</div><p>${esc(a.text)}</p></div>`).join("") || "<p>No annotations yet.</p>"}<h2>Conversation</h2>${state.messages.map((m) => `<div class="card"><div class="tag">${esc(m.role.toUpperCase())}</div><div style="white-space:pre-wrap">${esc(m.content)}</div></div>`).join("") || "<p>No chat messages yet.</p>"}</body></html>`;
+  const blob = new Blob([content], { type: "text/html;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `${(state.docTitle || "paper").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48)}-notes.html`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+}
+
+/* =========================================================================
+ * Settings & Annotations Modals
+ * ========================================================================= */
+function openSettings() {
+  const row = $("#provider-presets");
+  row.innerHTML = PROVIDER_PRESETS.map((p) => `<button type="button" class="air-pill-btn" data-preset="${p.id}">${esc(p.label)}</button>`).join("");
+  row.querySelectorAll("[data-preset]").forEach((b) => {
+    b.onclick = () => {
+      const p = PROVIDER_PRESETS.find((x) => x.id === b.dataset.preset);
+      $("#cfg-format").value = p.format;
+      $("#cfg-url").value = p.url;
+      $("#cfg-model").value = p.model;
+    };
+  });
+  $("#cfg-format").value = state.cfg.format || "auto";
+  $("#cfg-url").value = state.cfg.url || "";
+  $("#cfg-key").value = state.cfg.key || "";
+  $("#cfg-model").value = state.cfg.model || "";
+  $("#cfg-lang").value = state.cfg.outputLang || "中文";
+  $("#cfg-temp").value = state.cfg.temp ?? "";
+  $("#cfg-maxchars").value = state.cfg.maxChars || 80000;
+  $("#cfg-serper").value = state.cfg.serper || "";
+  $("#cfg-test-out").textContent = "";
+  $("#modal-settings").hidden = false;
+}
+
+function readSettingsForm() {
+  return {
+    format: $("#cfg-format").value,
+    url: $("#cfg-url").value.trim(),
+    key: $("#cfg-key").value.trim(),
+    model: $("#cfg-model").value.trim(),
+    outputLang: $("#cfg-lang").value,
+    temp: $("#cfg-temp").value.trim(),
+    maxChars: Number($("#cfg-maxchars").value) || 80000,
+    serper: $("#cfg-serper").value.trim(),
+  };
+}
+
+function openAnnosModal() {
+  const el = $("#annos-list");
+  if (!state.annotations.length) {
+    el.innerHTML = `<p style="color:var(--ink-3)">${t("暂无标注。划词点击「高亮」，或在 AI 对话中应用标注提案 / 运行通读批注 Agent。", "No annotations yet. Select text in the PDF or run the Auto-Annotate Agent.")}</p>`;
+  } else {
+    el.innerHTML = state.annotations.map((a) => `
+      <div class="block-item" data-jump-anno="${a.id}">
+        <div class="bh"><span>p.${a.page} · ${esc(a.cat)} (${esc(a.source)})</span><button type="button" data-del-anno="${a.id}" style="color:var(--crimson)">✕</button></div>
+        <p>${esc(a.text)}</p>
+      </div>`).join("");
+    el.querySelectorAll("[data-jump-anno]").forEach((row) => {
+      row.onclick = (e) => {
+        if (e.target.dataset.delAnno) return;
+        const a = state.annotations.find((x) => x.id === row.dataset.jumpAnno);
+        if (a) { $("#modal-annos").hidden = true; scrollToPage(a.page, a.rects?.[0]?.y || 0); }
+      };
+    });
+    el.querySelectorAll("[data-del-anno]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const a = state.annotations.find((x) => x.id === btn.dataset.delAnno);
+        state.annotations = state.annotations.filter((x) => x.id !== btn.dataset.delAnno);
+        saveAnnotations();
+        if (a) paintPageHighlights(a.page);
+        openAnnosModal();
+      };
+    });
+  }
+  $("#modal-annos").hidden = false;
+}
+
+/* =========================================================================
+ * Events & Wiring
+ * ========================================================================= */
+function runPdfSearch(term) {
+  const q = term.trim().toLowerCase();
+  state.searchHits = [];
+  state.searchIdx = -1;
+  if (!q) { $("#pdf-search-count").textContent = ""; return; }
+  for (const b of state.blocks) {
+    if (b.text.toLowerCase().includes(q)) state.searchHits.push(b);
+  }
+  if (!state.searchHits.length) { $("#pdf-search-count").textContent = "0"; return; }
+  state.searchIdx = 0;
+  $("#pdf-search-count").textContent = `1/${state.searchHits.length}`;
+  jumpToBlock(state.searchHits[0].id);
+}
+
+function wireEvents() {
+  // Themes & Language
+  $$("[data-set-theme]").forEach((btn) => {
+    btn.onclick = () => {
+      state.theme = btn.dataset.setTheme;
+      document.documentElement.setAttribute("data-theme", state.theme);
+      $$("[data-set-theme]").forEach((b) => b.classList.toggle("active", b === btn));
+    };
+  });
+  $("#lang-toggle").onclick = () => {
+    state.lang = state.lang === "zh" ? "en" : "zh";
+    document.documentElement.setAttribute("data-lang", state.lang);
+    document.documentElement.setAttribute("lang", state.lang === "zh" ? "zh-CN" : "en");
+    $("#lang-toggle").textContent = state.lang === "zh" ? "EN" : "中文";
+    updateApiButton();
+    updateSendBtn();
+    renderSkills();
+    if (!state.messages.length) renderWorkspace();
+  };
+
+  // Sources
+  $("#btn-sample-ernie").onclick = () => loadPdfFromUrl("assets/sample-ernie5.pdf", "ERNIE 5.0 Technical Report (arXiv:2602.04705)", "ernie5", "2602.04705");
+  $("#file-input").onchange = async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const buf = new Uint8Array(await f.arrayBuffer());
+    await openPdfBytes(buf, f.name, `local_${f.name}_${f.size}`);
+  };
+  $("#arxiv-form").onsubmit = (e) => {
+    e.preventDefault();
+    const raw = $("#arxiv-input").value.trim();
+    const id = raw.match(/(\d{4}\.\d{4,5})/)?.[1];
+    if (!id) return;
+    loadPdfFromUrl(`https://arxiv.org/pdf/${id}`, `arXiv:${id}`, `arxiv_${id}`, id);
+  };
+
+  // Drag-drop local PDF
+  const pdfCol = $("#pdf-column");
+  pdfCol.addEventListener("dragover", (e) => { e.preventDefault(); $("#drop-overlay").hidden = false; });
+  pdfCol.addEventListener("dragleave", (e) => { if (!pdfCol.contains(e.relatedTarget)) $("#drop-overlay").hidden = true; });
+  pdfCol.addEventListener("drop", async (e) => {
+    e.preventDefault(); $("#drop-overlay").hidden = true;
+    const f = [...(e.dataTransfer?.files || [])].find((x) => x.type === "application/pdf" || x.name.toLowerCase().endsWith(".pdf"));
+    if (!f) return;
+    await openPdfBytes(new Uint8Array(await f.arrayBuffer()), f.name, `local_${f.name}_${f.size}`);
+  });
+
+  // PDF Toolbar
+  $("#pg-prev").onclick = () => scrollToPage((Number($("#pg-input").value) || 1) - 1);
+  $("#pg-next").onclick = () => scrollToPage((Number($("#pg-input").value) || 1) + 1);
+  $("#pg-input").onchange = () => scrollToPage(Number($("#pg-input").value) || 1);
+  $("#zoom-in").onclick = () => rezoom(state.scale + 0.15);
+  $("#zoom-out").onclick = () => rezoom(state.scale - 0.15);
+  $("#zoom-fit").onclick = async () => {
+    if (!state.pdfDoc) return;
+    const p1 = await state.pdfDoc.getPage(1);
+    const v1 = p1.getViewport({ scale: 1 });
+    rezoom(($("#pdf-scroll").clientWidth - 40) / v1.width);
+  };
+  $("#pdf-search-form").onsubmit = (e) => { e.preventDefault(); runPdfSearch($("#pdf-search-input").value); };
+  $("#search-next").onclick = () => {
+    if (!state.searchHits.length) return;
+    state.searchIdx = (state.searchIdx + 1) % state.searchHits.length;
+    $("#pdf-search-count").textContent = `${state.searchIdx + 1}/${state.searchHits.length}`;
+    jumpToBlock(state.searchHits[state.searchIdx].id);
+  };
+  $("#btn-crop").onclick = () => setCropMode(!state.cropMode);
+  $("#btn-annos").onclick = openAnnosModal;
+
+  // PDF Text Selection Popup
+  document.addEventListener("mouseup", () => {
+    setTimeout(() => {
+      const sel = window.getSelection();
+      const txt = (sel?.toString() || "").trim();
+      const pop = $("#sel-popup");
+      if (!txt || txt.length < 3 || !sel.rangeCount) { pop.hidden = true; return; }
+      const range = sel.getRangeAt(0);
+      const wrap = range.startContainer.parentElement?.closest?.(".pdf-page-wrap");
+      if (!wrap) { pop.hidden = true; return; }
+      const rect = range.getBoundingClientRect();
+      const pRect = wrap.getBoundingClientRect();
+      state.selText = txt;
+      state.selInfo = {
+        page: Number(wrap.dataset.page),
+        rects: [{ x: Math.max(0, (rect.left - pRect.left) / pRect.width), y: Math.max(0, (rect.top - pRect.top) / pRect.height), w: Math.min(1, rect.width / pRect.width), h: Math.min(1, rect.height / pRect.height) }],
+      };
+      pop.style.left = `${Math.max(8, Math.min(window.innerWidth - 260, rect.left))}px`;
+      pop.style.top = `${Math.max(54, rect.top - 38)}px`;
+      pop.hidden = false;
+    }, 20);
+  });
+  $("#sel-popup").querySelectorAll("[data-sel]").forEach((btn) => {
+    btn.onclick = () => {
+      const act = btn.dataset.sel;
+      const txt = state.selText;
+      const info = state.selInfo;
+      $("#sel-popup").hidden = true;
+      window.getSelection()?.removeAllRanges();
+      if (!txt || !info) return;
+      if (act === "highlight") {
+        state.annotations.push({ id: `u_${Date.now()}`, page: info.page, rects: info.rects, cat: "user", text: txt.slice(0, 240), source: "user", ts: Date.now() });
+        saveAnnotations();
+        paintPageHighlights(info.page);
+      } else if (act === "quote") {
+        state.attachments.push({ type: "quote", page: info.page, text: txt.slice(0, 500) });
+        renderAttachments();
+        $("#chat-input").focus();
+      } else if (act === "explain") {
+        state.attachments.push({ type: "quote", page: info.page, text: txt.slice(0, 500) });
+        renderAttachments();
+        sendMessage(t("请用清晰易懂的方式解释这段选中的原文。", "Explain this selected excerpt clearly."));
+      } else if (act === "translate") {
+        sendMessage(`${t("请把下面原文翻译成中文：", "Translate this excerpt:")}\n\n> ${txt.slice(0, 1200)}`);
+      }
+    };
+  });
+
+  // Split Pane Resizer
+  const splitter = $("#splitter");
+  splitter.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    splitter.classList.add("dragging");
+    const onMove = (ev) => {
+      const w = Math.max(320, Math.min(680, window.innerWidth - ev.clientX));
+      $("#ai-column").style.width = `${w}px`;
+    };
+    const onUp = () => {
+      splitter.classList.remove("dragging");
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  });
+
+  // AI Sidebar Actions
+  $("#btn-run-agent").onclick = () => sendMessage(t("请调用 list_sections 与 read_section 依次通读本文关键章节，并用 highlight 工具对核心贡献(contribution)、关键方法(method)、主要实验结果(result)、局限(limitation)写入 5–8 条简洁批注，最后汇总报告。", "Use list_sections and read_section to read key sections, call highlight for 5–8 important passages (contribution, method, result, limitation), then summarize."));
+  $("#btn-browse-blocks").onclick = showBlockBrowser;
+  $("#btn-export-share").onclick = exportShareHtml;
+  $("#btn-clear-chat").onclick = () => { state.messages = []; renderWorkspace(); };
+  $("#skill-select").onchange = (e) => { state.skill = e.target.value; renderSkills(); };
+
+  $("#btn-send").onclick = () => {
+    if (state.streaming) { state.abortCtrl?.abort(); return; }
+    sendMessage();
+  };
+  $("#chat-input").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+  });
+
+  // Modals
+  $("#btn-settings").onclick = openSettings;
+  $("#btn-video").onclick = () => { $("#modal-video").hidden = false; };
+  $$("[data-close]").forEach((b) => b.onclick = () => {
+    const id = b.dataset.close;
+    $("#" + id).hidden = true;
+    if (id === "modal-video") $("#demo-video").pause();
+  });
+  $$(".modal-backdrop").forEach((m) => {
+    m.onclick = (e) => {
+      if (e.target === m) { m.hidden = true; if (m.id === "modal-video") $("#demo-video").pause(); }
+    };
+  });
+  $("#cfg-save").onclick = () => {
+    state.cfg = readSettingsForm();
+    saveJson("zair_cfg_v1", state.cfg);
+    $("#modal-settings").hidden = true;
+    updateApiButton();
+    if (!state.messages.length) renderWorkspace();
+  };
+  $("#cfg-clear-key").onclick = () => {
+    $("#cfg-key").value = "";
+    state.cfg.key = "";
+    saveJson("zair_cfg_v1", state.cfg);
+    updateApiButton();
+  };
+  $("#cfg-test").onclick = async () => {
+    const prev = state.cfg;
+    state.cfg = readSettingsForm();
+    $("#cfg-test-out").textContent = "Testing connection…";
+    try {
+      const r = await callLlmStream({ system: "Reply with OK only.", messages: [{ role: "user", content: "ping" }], tools: [], onDelta: () => {} });
+      $("#cfg-test-out").style.color = "var(--sage)";
+      $("#cfg-test-out").textContent = `✓ Connected: ${r.text.slice(0, 60)}`;
+    } catch (e) {
+      $("#cfg-test-out").style.color = "var(--crimson)";
+      $("#cfg-test-out").textContent = `✕ Failed: ${e.message}`;
+    } finally {
+      state.cfg = prev;
+    }
+  };
+  $("#annos-undo-ai").onclick = () => {
+    const pages = new Set(state.annotations.filter((a) => a.source === "ai").map((a) => a.page));
+    state.annotations = state.annotations.filter((a) => a.source !== "ai");
+    saveAnnotations();
+    for (const p of pages) paintPageHighlights(p);
+    openAnnosModal();
+  };
+  $("#annos-export-json").onclick = () => {
+    const blob = new Blob([JSON.stringify({ title: state.docTitle, annotations: state.annotations }, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "annotations.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+}
+
+// Boot
+wireEvents();
+loadPdfFromUrl("assets/sample-ernie5.pdf", "ERNIE 5.0 Technical Report (arXiv:2602.04705)", "ernie5", "2602.04705");
