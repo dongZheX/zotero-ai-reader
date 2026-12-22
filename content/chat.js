@@ -220,8 +220,8 @@ Object.assign(AIReader, {
           try { const fd = await this._figureDigest(state, 2); if (fd) ctx = fd + "——\n\n论文正文：\n" + ctx; } catch (e) { this.log("withFigures: " + e); }
         }
         meta.ctxChars = ctx.length;
-        const hasSerper = !!(this.getPref("serperKey") || "").trim();
-        const webNote = (hasSerper
+        const hasWebSearch = this._webSearchReady();
+        const webNote = (hasWebSearch
           ? "需要论文之外的背景、最新进展、术语或相关工作时，可用 web_search 联网搜索、web_fetch 抓取网页正文。"
           : "需要抓取某个网页正文时可用 web_fetch。");
         // What the tools can actually do is decided by the document's capabilities

@@ -43,7 +43,7 @@ Two things set it apart from a plain chat box:
 | **Read & annotate agent** | One click sends the agent through the whole paper, applying colour-coded highlights + notes by category (contribution / method / result / limitation / key term). De-duplicated, idempotent, with a progress log and one-click undo. |
 | **Reading skills** | Pick a mode in the header — 精读理解 (default), 同行评审, 三遍速读, 领域综述, 可复现复刻, 批判红队, 导师讲解, 速览. Each swaps the quick-action chips and injects its method. |
 | **Figure vision** | Render a figure or table region to an image for a multimodal model, instead of reading the caption text alone. |
-| **Web search & fetch** | `web_search` (Google via Serper, needs a key) and `web_fetch` (read a page as text) for background beyond the paper. |
+| **Web search & fetch** | `web_search` (Google via Serper, needs a key; or Keenable, if picked in settings) and `web_fetch` (read a page as text) for background beyond the paper. |
 | **Scholarly discovery** | Trace a paper's **references**, find **related & follow-up** work, and look up any paper by title/DOI/arXiv — via the free Semantic Scholar graph. With a Serper key, keyword lookup upgrades to Google Scholar (with citation counts). |
 | **Inline diagrams** | The model draws with a ` ```svg ` block, rendered inline (sanitized, scaled to the panel). Source is hidden while it streams. |
 | **Continuous context** | The conversation is one running history — earlier reads stay visible, so the model doesn't re-read; it auto-compacts when long. |
@@ -81,6 +81,8 @@ Open **Settings → AI Reader**:
 | Max output tokens | `0` = no limit. |
 | Parallel tools | Read-only tool calls run up to this many at once; set `1` if your API rejects parallel requests. |
 | Serper API Key | Enables `web_search` ([serper.dev](https://serper.dev)); optional. |
+| Web search provider | `Serper` (default) or `Keenable`. Only this setting changes the backend; a Keenable key alone does not. |
+| Keenable API Key | Used for `web_search` when the provider is Keenable ([keenable.ai](https://keenable.ai)). Optional: left blank, Keenable's keyless endpoint is used, which is rate-limited per IP. |
 | Custom instructions | Extra guidance appended to the system prompt; optional. |
 
 ## Usage

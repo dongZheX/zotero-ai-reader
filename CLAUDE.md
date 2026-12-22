@@ -38,7 +38,7 @@ text for chat/responses.
   and push. Version releases go directly to `main`.
 - **Tests must pass.** `node test/golden.js` must print `GOLDEN OK` (a byte-
   identical snapshot of every deterministic builder — the zero-diff net for
-  refactors) and `node test/{share,share-agent,snapshot,temperature,abort,retry,capture,blocks,docreader}.js`
+  refactors) and `node test/{share,share-agent,snapshot,temperature,abort,retry,capture,blocks,docreader,websearch}.js`
   must all pass. Add snapshot keys / assertions for any new behavior. When you add
   a new `content/*.js` module, append it to `test/_load.js` (the shared load order).
   (`test/sim.js` is a separate integration harness needing an external SDT fixture
