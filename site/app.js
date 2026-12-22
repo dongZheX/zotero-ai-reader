@@ -79,25 +79,6 @@ const SKILLS = [
   },
 ];
 
-const PROVIDER_PRESETS = [
-  { id: "openrouter", label: "OpenRouter (CORS ✓)", format: "openai-chat", url: "https://openrouter.ai/api/v1", model: "anthropic/claude-sonnet-4" },
-  { id: "anthropic", label: "Anthropic (Direct ✓)", format: "anthropic", url: "https://api.anthropic.com", model: "claude-sonnet-4-20250514" },
-  { id: "gemini", label: "Gemini (CORS ✓)", format: "openai-chat", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-2.5-flash" },
-  { id: "openai", label: "OpenAI Responses", format: "openai-responses", url: "https://api.openai.com/v1", model: "gpt-4.1-mini" },
-  { id: "ollama", label: "Ollama Local", format: "openai-chat", url: "http://localhost:11434/v1", model: "qwen3:8b" },
-];
-
-const DEFAULT_CFG = {
-  format: "auto",
-  url: "https://openrouter.ai/api/v1",
-  key: "",
-  model: "anthropic/claude-sonnet-4",
-  outputLang: "中文",
-  temp: "",
-  maxChars: 80000,
-  serper: "",
-};
-
 /* =========================================================================
  * Grounded Zero-Key Interactive Demo Scripts (exact ERNIE 5.0 [B<id>] blocks!)
  * Every badge & highlight maps 1:1 to real extracted blocks in sample-ernie5.pdf.
@@ -203,7 +184,7 @@ Apply native highlights: [[hl:A:abs]] [[note:A:moe|Modality-agnostic expert rout
     en: `### Intuition (Tutor Mode)\n\nInstead of splitting specialists into separate siloed rooms (one for text, one for images), **ERNIE 5.0** runs a shared pool of experts where routing depends on the token's representation rather than its modality label. [A:moe]\n\n**Elastic Training** works like nesting builds from a single pre-training run: deploy a smaller sub-model on tight budgets or the full model when capacity permits. [A:elastic]`,
   },
   numbers: {
-    zh: `### 关键结果与指标位置\n\n- **参数量级**：公开披露的首个生产级**万亿参数（trillion-parameter）**统一自回归全模态模型。 [A:contrib]\n- **STEM 强项**：MATH (CoT) 与 GPQA-Diamond 持续优于强基线。 [A:stem]\n- **代码能力**：LiveCodeBench v6、CRUXEval 表现领先，MBPP+ 具竞争力。 [A:stem]\n- **多语言**：MMMLU 与 INCLUDE 显著超越基线。 [A:multi]\n- *提示：连接 API Key 后可继续针对表格数值自由追问。*`,
+    zh: `### 关键结果与指标位置\n\n- **参数量级**：公开披露的首个生产级**万亿参数（trillion-parameter）**统一自回归全模态模型。 [A:contrib]\n- **STEM 强项**：MATH (CoT) 与 GPQA-Diamond 持续优于强基线。 [A:stem]\n- **代码能力**：LiveCodeBench v6、CRUXEval 表现领先，MBPP+ 具竞争力。 [A:stem]\n- **多语言**：MMMLU 与 INCLUDE 显著超越基线。 [A:multi]`,
     en: `### Key Highlights & Benchmark Locations\n\n- **Scale**: First publicly disclosed production-scale **trillion-parameter** unified autoregressive multimodal model. [A:contrib]\n- **STEM**: Consistently outperforms strong baselines on MATH (CoT) and GPQA-Diamond. [A:stem]\n- **Coding**: Strong results on LiveCodeBench v6, CRUXEval, and MBPP+. [A:stem]\n- **Multilingual**: Surpasses baselines on MMMLU and INCLUDE. [A:multi]`,
   },
 };
@@ -253,8 +234,8 @@ async function streamDemoText(scriptKey, labelHint = "") {
   const meta = document.createElement("div");
   meta.className = "msg-meta";
   meta.textContent = t(
-    `免 Key 演示响应${labelHint ? " · " + labelHint : ""}（基于 ERNIE 5.0 真实解析块）· 接 API Key 可自由提问`,
-    `Zero-key demo response (real ERNIE 5.0 blocks) · Connect API Key for live free-form Q&A`
+    `互动演示${labelHint ? " · " + labelHint : ""}（基于 ERNIE 5.0 真实 PDF 坐标块）· 完整版请下载 Zotero .xpi 插件`,
+    `Interactive demo (real ERNIE 5.0 PDF blocks) · Install the Zotero .xpi plugin for full live LLM reading`
   );
   bubble.closest(".msg").appendChild(meta);
   state.messages.push({ role: "assistant", content: full });
@@ -293,7 +274,6 @@ const state = {
   lang: "zh",
   theme: "journal",
   skill: "deep-read",
-  cfg: loadJson("zair_cfg_v1", DEFAULT_CFG),
   pdfDoc: null,
   docKey: "ernie5",
   docTitle: "ERNIE 5.0 Technical Report",
@@ -311,7 +291,6 @@ const state = {
   searchHits: [],
   searchIdx: -1,
   streaming: false,
-  abortCtrl: null,
   s2Cache: new Map(),
   selText: "",
   selInfo: null,
@@ -905,355 +884,45 @@ async function s2Citations(query) {
   return { paper: p, items: (j.data || []).map((x) => x.citingPaper).filter((x) => x?.title) };
 }
 
-/* =========================================================================
- * Multi-Provider Real LLM Streaming & Tool Calling (OpenAI / Responses / Anthropic)
- * ========================================================================= */
-function resolveFormat(cfg) {
-  if (cfg.format && cfg.format !== "auto") return cfg.format;
-  const m = (cfg.model || "").toLowerCase();
-  if ((cfg.url || "").includes("anthropic.com") || m.startsWith("claude")) return "anthropic";
-  if ((cfg.url || "").includes("api.openai.com") && /^gpt-5|^o[134]/.test(m)) return "openai-responses";
-  return "openai-chat";
-}
-
-function buildSystemPrompt(skillId) {
-  const sk = SKILLS.find((s) => s.id === skillId) || SKILLS[0];
-  const maxChars = Math.max(4000, Number(state.cfg.maxChars) || 80000);
-  let body = "";
-  for (const b of state.blocks) {
-    const line = `[B${b.id} p${b.page}] ${b.text}\n`;
-    if (body.length + line.length > maxChars) break;
-    body += line;
-  }
-  return `You are AI Reader inside a real browser PDF.js research workbench.
-Output language: ${state.cfg.outputLang || "中文"}.
-Current paper: "${state.docTitle}" (${state.numPages} pages, ${state.blocks.length} blocks).
-
-Citation & annotation protocol:
-- Ground every claim in the paper text below using [B<id>] (e.g. [B12]), which renders as a clickable page badge jumping straight to that PDF block's exact coordinates.
-- To propose a highlight or note button (never mutates library unless clicked), emit [[hl:<id>]] or [[note:<id>|short reason]].
-- Use crisp Markdown, KaTeX ($...$ / $$...$$), and optional \`\`\`svg diagrams when helpful.
-- Avoid filler intros and AI-isms. Be precise, direct, and technical.
-
-【Reading skill: ${sk.zh} / ${sk.en}】
-${sk.inject}
-
---- PAPER BLOCKS ---
-${body}`;
-}
-
-const TOOL_DEFS = [
-  { name: "list_sections", description: "List extracted paper section headings with page and block ranges.", parameters: { type: "object", properties: {} } },
-  { name: "read_section", description: "Read [B<id> p<page>] blocks for a section index.", parameters: { type: "object", properties: { index: { type: "integer" } }, required: ["index"] } },
-  { name: "highlight", description: "Paint a native highlight + short note on a PDF block by id.", parameters: { type: "object", properties: { id: { type: "integer" }, category: { type: "string", enum: ["contribution", "method", "result", "limitation", "keyterm"] }, reason: { type: "string" } }, required: ["id", "category"] } },
-  { name: "lookup_paper", description: "Query Semantic Scholar metadata by title/arXiv (empty = current paper).", parameters: { type: "object", properties: { query: { type: "string" } } } },
-  { name: "find_references", description: "List references via Semantic Scholar.", parameters: { type: "object", properties: { query: { type: "string" } } } },
-  { name: "related_papers", description: "List citing/follow-up papers via Semantic Scholar.", parameters: { type: "object", properties: { query: { type: "string" } } } },
-  { name: "view_page", description: "Render a PDF page number as an image URL info.", parameters: { type: "object", properties: { page: { type: "integer" } }, required: ["page"] } },
-];
-
-async function executeTool(name, args = {}) {
-  if (name === "list_sections") {
-    return JSON.stringify(state.sections);
-  }
-  if (name === "read_section") {
-    const s = state.sections[Number(args.index)];
-    if (!s) return JSON.stringify({ error: "Section index not found." });
-    const rows = state.blocks.filter((b) => b.id >= s.startBlock && b.id <= s.endBlock).slice(0, 40)
-      .map((b) => `[B${b.id} p${b.page}] ${b.text}`);
-    return rows.join("\n").slice(0, 14000);
-  }
-  if (name === "highlight") {
-    const ok = addBlockAnnotation(args.id, args.category || "contribution", args.reason || "", "ai");
-    if (ok) jumpToBlock(args.id);
-    return JSON.stringify({ ok, blockId: args.id, page: state.blockById.get(Number(args.id))?.page || null });
-  }
-  if (name === "lookup_paper") return JSON.stringify(await s2Lookup(args.query));
-  if (name === "find_references") return JSON.stringify(await s2References(args.query));
-  if (name === "related_papers") return JSON.stringify(await s2Citations(args.query));
-  if (name === "view_page") {
-    const p = Number(args.page) || 1;
-    await scrollToPage(p);
-    const blks = state.blocks.filter((b) => b.page === p).map((b) => `[B${b.id} p${p}] ${b.text}`).join("\n");
-    return blks.slice(0, 8000);
-  }
-  return JSON.stringify({ error: `Unknown tool: ${name}` });
-}
-
-function normalizeBase(url) {
-  let u = (url || "").trim().replace(/\/+$/, "");
-  if (!u) return "";
-  if (!/^https?:\/\//i.test(u)) u = `https://${u}`;
-  return u;
-}
-
-async function callLlmStream({ system, messages, tools, onDelta, signal }) {
-  const cfg = state.cfg;
-  const fmt = resolveFormat(cfg);
-  const base = normalizeBase(cfg.url);
-  const tempVal = cfg.temp !== "" && !Number.isNaN(Number(cfg.temp)) ? Number(cfg.temp) : null;
-
-  if (fmt === "anthropic") {
-    const endpoint = base.endsWith("/v1") ? `${base}/messages` : `${base}/v1/messages`;
-    const body = {
-      model: cfg.model,
-      max_tokens: 4096,
-      stream: true,
-      system: [{ type: "text", text: system, cache_control: { type: "ephemeral" } }],
-      messages: messages.map((m) => {
-        if (m.role === "user" && m.images?.length) {
-          return {
-            role: "user",
-            content: [
-              ...m.images.map((u) => {
-                const [, mime, data] = u.match(/^data:(.*?);base64,(.*)$/) || [];
-                return { type: "image", source: { type: "base64", media_type: mime || "image/png", data: data || "" } };
-              }),
-              { type: "text", text: m.content },
-            ],
-          };
-        }
-        return { role: m.role === "assistant" ? "assistant" : "user", content: m.content };
-      }),
-    };
-    if (tempVal !== null) body.temperature = tempVal;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-api-key": cfg.key,
-        "anthropic-version": "2023-06-01",
-        "anthropic-dangerous-direct-browser-access": "true",
-      },
-      body: JSON.stringify(body),
-      signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 260)}`);
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "", full = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split("\n"); buf = lines.pop() || "";
-      for (const ln of lines) {
-        if (!ln.startsWith("data:")) continue;
-        const raw = ln.slice(5).trim();
-        if (!raw || raw === "[DONE]") continue;
-        try {
-          const ev = JSON.parse(raw);
-          const txt = ev.delta?.text;
-          if (txt) { full += txt; onDelta(full); }
-        } catch {}
-      }
-    }
-    return { text: full, toolCalls: [] };
-  }
-
-  if (fmt === "openai-responses") {
-    const endpoint = base.endsWith("/v1") ? `${base}/responses` : `${base}/v1/responses`;
-    const body = {
-      model: cfg.model,
-      stream: true,
-      instructions: system,
-      input: messages.map((m) => ({ role: m.role, content: m.content })),
-    };
-    if (tempVal !== null) body.temperature = tempVal;
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${cfg.key}` },
-      body: JSON.stringify(body),
-      signal,
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 260)}`);
-    const reader = res.body.getReader();
-    const dec = new TextDecoder();
-    let buf = "", full = "";
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      const lines = buf.split("\n"); buf = lines.pop() || "";
-      for (const ln of lines) {
-        if (!ln.startsWith("data:")) continue;
-        const raw = ln.slice(5).trim();
-        if (!raw || raw === "[DONE]") continue;
-        try {
-          const ev = JSON.parse(raw);
-          if (ev.type === "response.output_text.delta" && ev.delta) { full += ev.delta; onDelta(full); }
-        } catch {}
-      }
-    }
-    return { text: full, toolCalls: [] };
-  }
-
-  // OpenAI Chat Completions (OpenRouter, Gemini compat, Ollama, DeepSeek, etc.)
-  const endpoint = /\/v1$|\/openai$/.test(base) ? `${base}/chat/completions` : `${base}/v1/chat/completions`;
-  const oaiMsgs = [{ role: "system", content: system }];
-  for (const m of messages) {
-    if (m.role === "user" && m.images?.length) {
-      oaiMsgs.push({
-        role: "user",
-        content: [
-          ...m.images.map((u) => ({ type: "image_url", image_url: { url: u } })),
-          { type: "text", text: m.content },
-        ],
-      });
-    } else if (m.role === "tool") {
-      oaiMsgs.push({ role: "tool", tool_call_id: m.tool_call_id, content: m.content });
-    } else if (m.tool_calls) {
-      oaiMsgs.push({ role: "assistant", content: m.content || "", tool_calls: m.tool_calls });
-    } else {
-      oaiMsgs.push({ role: m.role, content: m.content });
-    }
-  }
-  const body = { model: cfg.model, stream: true, messages: oaiMsgs };
-  if (tempVal !== null) body.temperature = tempVal;
-  if (tools?.length) {
-    body.tools = tools.map((td) => ({ type: "function", function: td }));
-  }
-
-  const headers = { "Content-Type": "application/json" };
-  if (cfg.key) headers.Authorization = `Bearer ${cfg.key}`;
-  const res = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(body), signal });
-  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 260)}`);
-
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "", full = "";
-  const tcAcc = {};
-  while (true) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buf += dec.decode(value, { stream: true });
-    const lines = buf.split("\n"); buf = lines.pop() || "";
-    for (const ln of lines) {
-      if (!ln.startsWith("data:")) continue;
-      const raw = ln.slice(5).trim();
-      if (!raw || raw === "[DONE]") continue;
-      try {
-        const ev = JSON.parse(raw);
-        const delta = ev.choices?.[0]?.delta;
-        if (!delta) continue;
-        if (delta.content) { full += delta.content; onDelta(full); }
-        if (delta.tool_calls) {
-          for (const tc of delta.tool_calls) {
-            const idx = tc.index ?? 0;
-            if (!tcAcc[idx]) tcAcc[idx] = { id: tc.id || `tc_${idx}`, name: "", args: "" };
-            if (tc.id) tcAcc[idx].id = tc.id;
-            if (tc.function?.name) tcAcc[idx].name += tc.function.name;
-            if (tc.function?.arguments) tcAcc[idx].args += tc.function.arguments;
-          }
-        }
-      } catch {}
-    }
-  }
-  const toolCalls = Object.values(tcAcc).filter((x) => x.name);
-  return { text: full, toolCalls };
-}
-
-function hasKey() {
-  return Boolean((state.cfg.key || "").trim()) || /localhost|127\.0\.0\.1/.test(state.cfg.url || "");
-}
-
 async function sendMessage(rawText) {
   const txt = (rawText ?? $("#chat-input").value).trim();
   if (!txt || state.streaming) return;
+  $("#chat-input").value = "";
+  appendMsgEl("user", txt);
 
-  if (!hasKey()) {
-    if (state.docKey === "ernie5") {
-      $("#chat-input").value = "";
-      appendMsgEl("user", txt);
-      if (/references|参考文献/.test(txt)) return handleLiveAction("s2-refs");
-      if (/related_papers|后续|引用/.test(txt)) return handleLiveAction("s2-cites");
-      const key = matchDemoScript(txt);
-      if (key) return streamDemoText(key);
-      const b = appendStreamingBubble();
-      b.innerHTML = `<p>${t(
-        "当前为<strong>免 Key 演示模式</strong>——可直接点击下面任意预置问题（基于 ERNIE 5.0 真实 PDF 块即时流式演示），或免费查 Semantic Scholar；想对任意自定义问题自由对话，点右上「连接 API」填自己的 Key 即可。",
-        "You're in <strong>zero-key demo mode</strong> — try any pre-grounded ERNIE 5.0 topic below, query Semantic Scholar live, or connect your own API Key for free-form Q&A."
-      )}</p><div class="live-actions" style="margin-top:8px">
-        <button class="live-btn" type="button" data-d="summary">${t("总结全文", "Summarize")}</button>
-        <button class="live-btn" type="button" data-d="contributions">${t("核心贡献", "Contributions")}</button>
-        <button class="live-btn" type="button" data-d="method">${t("方法拆解", "Method")}</button>
-        <button class="live-btn" type="button" data-d="review">${t("评审视角", "Review")}</button>
-        <button class="live-btn connect" type="button" data-d="connect">⚙ ${t("连接 API Key 自由提问", "Connect API Key")}</button>
-      </div>`;
-      b.querySelectorAll("[data-d]").forEach((btn) => btn.onclick = () => btn.dataset.d === "connect" ? openSettings() : streamDemoText(btn.dataset.d));
-      scrollChatBottom();
-      return;
-    }
-    openSettings();
+  if (/references|参考文献/.test(txt)) return handleLiveAction("s2-refs");
+  if (/related_papers|后续|引用/.test(txt)) return handleLiveAction("s2-cites");
+
+  if (state.docKey === "ernie5") {
+    const key = matchDemoScript(txt);
+    if (key) return streamDemoText(key);
+    const b = appendStreamingBubble();
+    b.innerHTML = `<p>${t(
+      "可直接点击下方主题体验 <strong>ERNIE 5.0 真实坐标溯源精读</strong>，或免费实时查询 <strong>Semantic Scholar</strong>；也可以直接下载 Zotero <code>.xpi</code> 插件在任意论文上使用完整功能。",
+      "Pick any topic below to explore <strong>real ERNIE 5.0 coordinate citations</strong>, query <strong>Semantic Scholar</strong> live, or install the Zotero <code>.xpi</code> plugin for full reading on any paper."
+    )}</p><div class="live-actions" style="margin-top:8px">
+      <button class="live-btn" type="button" data-d="summary">${t("总结全文", "Summarize")}</button>
+      <button class="live-btn" type="button" data-d="contributions">${t("核心贡献", "Contributions")}</button>
+      <button class="live-btn" type="button" data-d="method">${t("方法拆解", "Method")}</button>
+      <button class="live-btn" type="button" data-d="review">${t("评审视角", "Review")}</button>
+      <button class="live-btn" type="button" data-d="limitations">${t("局限与后续", "Limitations")}</button>
+    </div>`;
+    b.querySelectorAll("[data-d]").forEach((btn) => btn.onclick = () => streamDemoText(btn.dataset.d));
+    scrollChatBottom();
     return;
   }
 
-  const imgs = state.attachments.filter((a) => a.type === "image").map((a) => a.dataUrl);
-  const quotes = state.attachments.filter((a) => a.type === "quote").map((a) => `> [p${a.page}] ${a.text}`).join("\n");
-  const fullPrompt = quotes ? `${quotes}\n\n${txt}` : txt;
-  state.attachments = [];
-  renderAttachments();
-  $("#chat-input").value = "";
-
-  state.messages.push({ role: "user", content: fullPrompt, images: imgs });
-  appendMsgEl("user", fullPrompt, imgs);
-
-  state.streaming = true;
-  state.abortCtrl = new AbortController();
-  updateSendBtn();
-
-  const startMs = Date.now();
-  const apiMsgs = state.messages.filter((m) => m.role === "user" || m.role === "assistant").map((m) => ({ role: m.role, content: m.content, images: m.images }));
-  const useTools = resolveFormat(state.cfg) === "openai-chat";
-
-  try {
-    for (let round = 0; round < 5; round++) {
-      const bubble = appendStreamingBubble();
-      const res = await callLlmStream({
-        system: buildSystemPrompt(state.skill),
-        messages: apiMsgs,
-        tools: useTools ? TOOL_DEFS : [],
-        signal: state.abortCtrl.signal,
-        onDelta: (cur) => {
-          bubble.innerHTML = renderRich(cur);
-          bindBubbleClicks(bubble);
-          scrollChatBottom();
-        },
-      });
-      if (res.toolCalls?.length) {
-        if (!res.text) bubble.closest(".msg").remove();
-        apiMsgs.push({
-          role: "assistant",
-          content: res.text || "",
-          tool_calls: res.toolCalls.map((tc) => ({ id: tc.id, type: "function", function: { name: tc.name, arguments: tc.args || "{}" } })),
-        });
-        for (const tc of res.toolCalls) {
-          let parsed = {};
-          try { parsed = JSON.parse(tc.args || "{}"); } catch {}
-          const out = await executeTool(tc.name, parsed);
-          appendToolLog(tc.name, parsed, out);
-          apiMsgs.push({ role: "tool", tool_call_id: tc.id, content: out });
-        }
-        continue;
-      }
-      const elapsed = ((Date.now() - startMs) / 1000).toFixed(1);
-      bubble.innerHTML = renderRich(res.text || "(empty response)");
-      bindBubbleClicks(bubble);
-      const meta = document.createElement("div");
-      meta.className = "msg-meta";
-      meta.textContent = `${state.cfg.model} · ${elapsed}s`;
-      bubble.closest(".msg").appendChild(meta);
-      state.messages.push({ role: "assistant", content: res.text || "" });
-      break;
-    }
-  } catch (err) {
-    appendSystemNotice(`Error: ${err.message}${err.name === "TypeError" ? " (likely CORS blocked — try OpenRouter, Anthropic direct, Gemini, or Ollama)" : ""}`);
-  } finally {
-    state.streaming = false;
-    state.abortCtrl = null;
-    updateSendBtn();
-    scrollChatBottom();
-  }
+  const b = appendStreamingBubble();
+  b.innerHTML = `<p>${t(
+    "已解析当前 PDF 的真实坐标块！你可以立即点「浏览坐标块」跳转高亮、划词保存标注，或用 Semantic Scholar 查文献信息、参考文献与后续引用。想对这份 PDF 做自由 AI 对话，安装桌面 Zotero <code>.xpi</code> 插件即可。",
+    "Real PDF coordinate blocks extracted! Browse blocks to jump & highlight, select text to annotate, or query Semantic Scholar live. Install the Zotero <code>.xpi</code> plugin for full AI chat on any paper."
+  )}</p><div class="live-actions" style="margin-top:8px">
+    <button class="live-btn" type="button" data-x="blocks">📑 ${t("浏览坐标块", "Browse Blocks")}</button>
+    <button class="live-btn" type="button" data-x="s2-info">📚 ${t("论文信息 (S2)", "Metadata (S2)")}</button>
+    <button class="live-btn" type="button" data-x="s2-refs">🔗 ${t("参考文献", "References")}</button>
+  </div>`;
+  b.querySelectorAll("[data-x]").forEach((btn) => btn.onclick = () => handleLiveAction(btn.dataset.x));
+  scrollChatBottom();
 }
 
 /* =========================================================================
@@ -1268,14 +937,12 @@ function renderWorkspace(skipAutoDemo = false) {
   w.innerHTML = `
     <div class="welcome-title">
       <span>${esc(state.docTitle.slice(0, 56))}</span>
-      <span class="status-dot${hasKey() ? " live" : ""}"></span>
+      <span class="status-dot live" title="Ready"></span>
     </div>
     <p class="welcome-sub">${
-      hasKey()
-        ? t(`已连接真实模型 <code>${esc(state.cfg.model)}</code>。点击下方快捷按钮或直接提问，所有回答实时流式生成并映射 PDF 坐标。`, `Connected to live model <code>${esc(state.cfg.model)}</code>. Ask anything or click a quick chip for real streaming answers & coordinate citations.`)
-        : state.docKey === "ernie5"
-          ? t("<strong>免 Key 即玩 · 真实 PDF + 真实坐标溯源：</strong>点击「总结全文」「⚡ 通读批注 Agent」或任意页码徽标即可立刻体验（无需 API Key）；右上 <strong>连接 API</strong> 可切换为你自己的模型自由对话。", "<strong>Zero-key live demo:</strong> Click Summarize, ⚡ Auto-Annotate, or any citation badge right now against the real 36-page ERNIE 5.0 PDF. Add your own API Key anytime for free-form Q&A.")
-          : t("已载入你的 PDF（共提取真实坐标块）。点下方按钮可免 Key 查 Semantic Scholar 或浏览坐标块；配置自己的 API Key 后解锁 AI 流式精读。", "PDF loaded with real coordinate blocks. Query Semantic Scholar or browse blocks with zero key; add your own API Key for live AI chat.")
+      state.docKey === "ernie5"
+        ? t("<strong>真实 PDF + 真实坐标溯源互动演示：</strong>无需任何配置，点下方按钮、「⚡ 通读批注 Agent」或任意 <code>p1/p3/p9</code> 页码徽标即可实时跳页并写入彩色标注；文献查询直连 Semantic Scholar。", "<strong>Interactive demo on a real 36-page PDF:</strong> Click Summarize, ⚡ Auto-Annotate, or any <code>p1/p3/p9</code> badge to jump & paint real highlights; citations hit Semantic Scholar live.")
+        : t("已载入你的 PDF 并提取真实坐标块！支持全文搜索跳转、划词高亮、框选图表、以及直连 <strong>Semantic Scholar</strong> 查询论文信息、参考文献与后续引用。", "PDF loaded with real coordinate blocks! Search, highlight selections, crop figures, and query <strong>Semantic Scholar</strong> live.")
     }</p>
     <div class="pdf-stat-grid">
       <div class="pdf-stat"><div class="k">Pages</div><div class="v">${state.numPages}</div></div>
@@ -1283,19 +950,17 @@ function renderWorkspace(skipAutoDemo = false) {
       <div class="pdf-stat"><div class="k">Chars</div><div class="v">${Math.round(totalChars / 1000)}k</div></div>
     </div>
     <div class="live-actions">
-      ${state.docKey === "ernie5" && !hasKey() ? `<button class="live-btn connect" type="button" data-live="demo-summary">✨ ${t("演示精读总结", "Demo Summary")}</button><button class="live-btn" type="button" data-live="demo-agent">⚡ ${t("演示自动批注", "Demo Agent")}</button>` : ""}
+      ${state.docKey === "ernie5" ? `<button class="live-btn connect" type="button" data-live="demo-summary">✨ ${t("演示精读总结", "Demo Summary")}</button><button class="live-btn" type="button" data-live="demo-agent">⚡ ${t("演示自动批注", "Demo Agent")}</button>` : ""}
       <button class="live-btn" type="button" data-live="s2-info">📚 ${t("论文信息 (S2)", "Metadata (S2)")}</button>
       <button class="live-btn" type="button" data-live="s2-refs">🔗 ${t("参考文献", "References")}</button>
       <button class="live-btn" type="button" data-live="s2-cites">↗ ${t("后续引用", "Citations")}</button>
       <button class="live-btn" type="button" data-live="blocks">📑 ${t("浏览坐标块", "Browse Blocks")}</button>
-      ${hasKey() ? "" : `<button class="live-btn" type="button" data-live="connect">⚙ ${t("接 API Key 自由聊", "Connect Key")}</button>`}
     </div>
   `;
   box.appendChild(w);
   w.querySelectorAll("[data-live]").forEach((b) => b.onclick = () => handleLiveAction(b.dataset.live));
   renderSkills();
-  updateApiButton();
-  if (!skipAutoDemo && state.docKey === "ernie5" && !hasKey() && !state.messages.length) {
+  if (!skipAutoDemo && state.docKey === "ernie5" && !state.messages.length) {
     const pre = appendStreamingBubble();
     const entry = DEMO_SCRIPTS.summary;
     const full = hydrateAnchors(state.lang === "zh" ? entry.zh : entry.en);
@@ -1304,8 +969,8 @@ function renderWorkspace(skipAutoDemo = false) {
     const meta = document.createElement("div");
     meta.className = "msg-meta";
     meta.textContent = t(
-      "免 Key 演示 · 基于 ERNIE 5.0 真实 PDF 坐标块（点 p1/p3/p9 跳页，点 +高亮 写标注）· 接 API Key 可自由提问",
-      "Zero-key demo · Real ERNIE 5.0 PDF blocks (click p1/p3/p9 to jump, +Highlight to annotate) · Connect Key for live chat"
+      "互动演示 · 基于 ERNIE 5.0 真实 PDF 坐标块（点 p1/p3/p9 跳页，点 +高亮 写标注）",
+      "Interactive demo · Real ERNIE 5.0 PDF blocks (click p1/p3/p9 to jump, +Highlight to annotate)"
     );
     pre.closest(".msg").appendChild(meta);
     state.messages.push({ role: "assistant", content: full });
@@ -1313,7 +978,6 @@ function renderWorkspace(skipAutoDemo = false) {
 }
 
 async function handleLiveAction(kind) {
-  if (kind === "connect") return openSettings();
   if (kind === "blocks") return showBlockBrowser();
   if (kind === "demo-summary") return streamDemoText("summary", t("精读总结", "Summary"));
   if (kind === "demo-agent") return runDemoAgent();
@@ -1482,12 +1146,6 @@ function renderAttachments() {
   });
 }
 
-function updateApiButton() {
-  const ok = hasKey();
-  $("#api-dot").classList.toggle("live", ok);
-  $("#api-btn-label").textContent = ok ? (state.cfg.model.split("/").pop().slice(0, 18)) : t("连接 API", "API Key");
-}
-
 function updateSendBtn() {
   const btn = $("#btn-send");
   if (state.streaming) { btn.classList.add("stop"); btn.textContent = t("停止", "Stop"); }
@@ -1508,44 +1166,8 @@ function exportShareHtml() {
 }
 
 /* =========================================================================
- * Settings & Annotations Modals
+ * Annotations Modal
  * ========================================================================= */
-function openSettings() {
-  const row = $("#provider-presets");
-  row.innerHTML = PROVIDER_PRESETS.map((p) => `<button type="button" class="air-pill-btn" data-preset="${p.id}">${esc(p.label)}</button>`).join("");
-  row.querySelectorAll("[data-preset]").forEach((b) => {
-    b.onclick = () => {
-      const p = PROVIDER_PRESETS.find((x) => x.id === b.dataset.preset);
-      $("#cfg-format").value = p.format;
-      $("#cfg-url").value = p.url;
-      $("#cfg-model").value = p.model;
-    };
-  });
-  $("#cfg-format").value = state.cfg.format || "auto";
-  $("#cfg-url").value = state.cfg.url || "";
-  $("#cfg-key").value = state.cfg.key || "";
-  $("#cfg-model").value = state.cfg.model || "";
-  $("#cfg-lang").value = state.cfg.outputLang || "中文";
-  $("#cfg-temp").value = state.cfg.temp ?? "";
-  $("#cfg-maxchars").value = state.cfg.maxChars || 80000;
-  $("#cfg-serper").value = state.cfg.serper || "";
-  $("#cfg-test-out").textContent = "";
-  $("#modal-settings").hidden = false;
-}
-
-function readSettingsForm() {
-  return {
-    format: $("#cfg-format").value,
-    url: $("#cfg-url").value.trim(),
-    key: $("#cfg-key").value.trim(),
-    model: $("#cfg-model").value.trim(),
-    outputLang: $("#cfg-lang").value,
-    temp: $("#cfg-temp").value.trim(),
-    maxChars: Number($("#cfg-maxchars").value) || 80000,
-    serper: $("#cfg-serper").value.trim(),
-  };
-}
-
 function openAnnosModal() {
   const el = $("#annos-list");
   if (!state.annotations.length) {
@@ -1608,7 +1230,6 @@ function wireEvents() {
     document.documentElement.setAttribute("data-lang", state.lang);
     document.documentElement.setAttribute("lang", state.lang === "zh" ? "zh-CN" : "en");
     $("#lang-toggle").textContent = state.lang === "zh" ? "EN" : "中文";
-    updateApiButton();
     updateSendBtn();
     renderSkills();
     if (!state.messages.length) renderWorkspace();
@@ -1701,12 +1322,8 @@ function wireEvents() {
         state.attachments.push({ type: "quote", page: info.page, text: txt.slice(0, 500) });
         renderAttachments();
         $("#chat-input").focus();
-      } else if (act === "explain") {
-        state.attachments.push({ type: "quote", page: info.page, text: txt.slice(0, 500) });
-        renderAttachments();
-        sendMessage(t("请用清晰易懂的方式解释这段选中的原文。", "Explain this selected excerpt clearly."));
-      } else if (act === "translate") {
-        sendMessage(`${t("请把下面原文翻译成中文：", "Translate this excerpt:")}\n\n> ${txt.slice(0, 1200)}`);
+      } else if (act === "summary") {
+        sendMessage(t("总结全文", "Summarize"));
       }
     };
   });
@@ -1731,24 +1348,20 @@ function wireEvents() {
 
   // AI Sidebar Actions
   $("#btn-run-agent").onclick = () => {
-    if (!hasKey() && state.docKey === "ernie5") return runDemoAgent();
-    sendMessage(t("请调用 list_sections 与 read_section 依次通读本文关键章节，并用 highlight 工具对核心贡献(contribution)、关键方法(method)、主要实验结果(result)、局限(limitation)写入 5–8 条简洁批注，最后汇总报告。", "Use list_sections and read_section to read key sections, call highlight for 5–8 important passages (contribution, method, result, limitation), then summarize."));
+    if (state.docKey === "ernie5") return runDemoAgent();
+    showBlockBrowser();
   };
   $("#btn-browse-blocks").onclick = showBlockBrowser;
   $("#btn-export-share").onclick = exportShareHtml;
   $("#btn-clear-chat").onclick = () => { state.messages = []; renderWorkspace(true); };
   $("#skill-select").onchange = (e) => { state.skill = e.target.value; renderSkills(); };
 
-  $("#btn-send").onclick = () => {
-    if (state.streaming) { state.abortCtrl?.abort(); return; }
-    sendMessage();
-  };
+  $("#btn-send").onclick = () => sendMessage();
   $("#chat-input").addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); sendMessage(); }
   });
 
   // Modals
-  $("#btn-settings").onclick = openSettings;
   $("#btn-video").onclick = () => { $("#modal-video").hidden = false; };
   $$("[data-close]").forEach((b) => b.onclick = () => {
     const id = b.dataset.close;
@@ -1760,34 +1373,6 @@ function wireEvents() {
       if (e.target === m) { m.hidden = true; if (m.id === "modal-video") $("#demo-video").pause(); }
     };
   });
-  $("#cfg-save").onclick = () => {
-    state.cfg = readSettingsForm();
-    saveJson("zair_cfg_v1", state.cfg);
-    $("#modal-settings").hidden = true;
-    updateApiButton();
-    if (!state.messages.length) renderWorkspace();
-  };
-  $("#cfg-clear-key").onclick = () => {
-    $("#cfg-key").value = "";
-    state.cfg.key = "";
-    saveJson("zair_cfg_v1", state.cfg);
-    updateApiButton();
-  };
-  $("#cfg-test").onclick = async () => {
-    const prev = state.cfg;
-    state.cfg = readSettingsForm();
-    $("#cfg-test-out").textContent = "Testing connection…";
-    try {
-      const r = await callLlmStream({ system: "Reply with OK only.", messages: [{ role: "user", content: "ping" }], tools: [], onDelta: () => {} });
-      $("#cfg-test-out").style.color = "var(--sage)";
-      $("#cfg-test-out").textContent = `✓ Connected: ${r.text.slice(0, 60)}`;
-    } catch (e) {
-      $("#cfg-test-out").style.color = "var(--crimson)";
-      $("#cfg-test-out").textContent = `✕ Failed: ${e.message}`;
-    } finally {
-      state.cfg = prev;
-    }
-  };
   $("#annos-undo-ai").onclick = () => {
     const pages = new Set(state.annotations.filter((a) => a.source === "ai").map((a) => a.page));
     state.annotations = state.annotations.filter((a) => a.source !== "ai");

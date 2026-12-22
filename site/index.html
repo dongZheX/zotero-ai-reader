@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <link rel="icon" type="image/png" href="assets/ai96.png" />
   <title>AI Reader — Browser-Native PDF.js Paper Reading Workbench</title>
-  <meta name="description" content="Real browser-native AI Reader for Zotero web workbench: load any local PDF or arXiv paper with PDF.js, extract coordinate-mapped [B<id> p<page>] blocks, query Semantic Scholar live with zero key, or connect your own LLM API key for real streaming chat, click-to-source highlights, figure vision, and Read &amp; Annotate Agent." />
+  <meta name="description" content="Interactive zero-key browser demo for AI Reader for Zotero: explore a real 36-page ERNIE 5.0 PDF (or open any local PDF / arXiv paper) with PDF.js, click-to-source coordinate citations, live Semantic Scholar lookup, and interactive Auto-Annotate Agent." />
   <link rel="stylesheet" href="assets/vendor/katex/katex.min.css" />
   <link rel="stylesheet" href="app.css" />
 </head>
@@ -42,10 +42,6 @@
     <div class="tb-right">
       <button class="tb-btn" id="btn-video" type="button">
         <span>▶</span><span class="zh-only">实机视频</span><span class="en-only">Video</span>
-      </button>
-      <button class="tb-btn" id="btn-settings" type="button">
-        <span class="status-dot" id="api-dot"></span>
-        <span id="api-btn-label"><span class="zh-only">连接 API</span><span class="en-only">API Key</span></span>
       </button>
       <div class="swatches" role="group" aria-label="Theme">
         <button class="swatch active" data-set-theme="journal" title="Journal"></button>
@@ -133,7 +129,7 @@
       <div class="ai-composer">
         <div class="attach-strip" id="attach-strip"></div>
         <div class="composer-box">
-          <textarea id="chat-input" rows="1" placeholder="Click a chip or ask (zero-key demo ready on ERNIE 5.0)…"></textarea>
+          <textarea id="chat-input" rows="1" placeholder="输入关键词（总结 / 贡献 / 方法 / 评审 / 局限 / 参考文献）…"></textarea>
           <button class="send-btn" id="btn-send" type="button">
             <span class="zh-only">发送</span><span class="en-only">Send</span>
           </button>
@@ -149,76 +145,8 @@
   <!-- SELECTION POPUP -->
   <div class="sel-popup" id="sel-popup" hidden>
     <button type="button" data-sel="quote"><span class="zh-only">引用</span><span class="en-only">Quote</span></button>
-    <button type="button" data-sel="explain"><span class="zh-only">AI 解释</span><span class="en-only">Explain</span></button>
-    <button type="button" data-sel="translate"><span class="zh-only">翻译</span><span class="en-only">Translate</span></button>
     <button type="button" data-sel="highlight"><span class="zh-only">高亮</span><span class="en-only">Highlight</span></button>
-  </div>
-
-  <!-- SETTINGS MODAL -->
-  <div class="modal-backdrop" id="modal-settings" hidden>
-    <div class="modal">
-      <div class="modal-head">
-        <span><span class="zh-only">连接真实 LLM API（仅保存在浏览器 localStorage）</span><span class="en-only">Connect Live LLM API (Browser localStorage only)</span></span>
-        <button type="button" class="pt-btn" data-close="modal-settings">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="preset-row" id="provider-presets"></div>
-        <div class="form-grid">
-          <div class="field">
-            <label for="cfg-format"><span class="zh-only">接口格式</span><span class="en-only">API Format</span></label>
-            <select id="cfg-format">
-              <option value="auto">Auto (by model)</option>
-              <option value="openai-chat">OpenAI /chat/completions</option>
-              <option value="openai-responses">OpenAI /responses</option>
-              <option value="anthropic">Anthropic /messages</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="cfg-model">Model</label>
-            <input id="cfg-model" type="text" placeholder="e.g. anthropic/claude-sonnet-4" />
-          </div>
-          <div class="field full">
-            <label for="cfg-url">Base URL</label>
-            <input id="cfg-url" type="url" placeholder="https://openrouter.ai/api/v1" />
-          </div>
-          <div class="field full">
-            <label for="cfg-key">API Key</label>
-            <input id="cfg-key" type="password" placeholder="Paste your API key (never uploaded to this site)" autocomplete="off" />
-          </div>
-          <div class="field">
-            <label for="cfg-lang"><span class="zh-only">输出语言</span><span class="en-only">Output Language</span></label>
-            <select id="cfg-lang">
-              <option value="中文">中文</option>
-              <option value="English">English</option>
-              <option value="日本語">日本語</option>
-            </select>
-          </div>
-          <div class="field">
-            <label for="cfg-temp">Temperature <span style="font-weight:400;color:var(--ink-3)">(blank = default)</span></label>
-            <input id="cfg-temp" type="text" placeholder="leave blank" />
-          </div>
-          <div class="field">
-            <label for="cfg-maxchars"><span class="zh-only">注入正文字符上限</span><span class="en-only">Max Context Chars</span></label>
-            <input id="cfg-maxchars" type="number" min="4000" max="400000" value="80000" />
-          </div>
-          <div class="field">
-            <label for="cfg-serper">Serper Key <span style="font-weight:400;color:var(--ink-3)">(optional)</span></label>
-            <input id="cfg-serper" type="password" placeholder="Optional for web_search" autocomplete="off" />
-          </div>
-        </div>
-        <div class="hint-box">
-          <strong>CORS 说明 / Note:</strong>
-          <span class="zh-only">本页为纯静态 GitHub Pages，请求直接从你的浏览器发向你填写的 Base URL。<strong>OpenRouter、Gemini、Anthropic（已带直连头）与本地 Ollama</strong> 支持浏览器跨域直连；部分端点若被 CORS 拦截，可在桌面 Zotero 安装 <code>.xpi</code> 插件（无 CORS 限制）。</span>
-          <span class="en-only">This static page calls your Base URL directly from the browser. <strong>OpenRouter, Gemini, Anthropic (direct-browser header enabled), and local Ollama</strong> allow browser CORS. For endpoints blocking CORS, install the Zotero <code>.xpi</code> plugin (no browser CORS).</span>
-        </div>
-        <div class="test-out" id="cfg-test-out"></div>
-      </div>
-      <div class="modal-foot">
-        <button type="button" class="tb-btn" id="cfg-clear-key"><span class="zh-only">清除 Key</span><span class="en-only">Clear Key</span></button>
-        <button type="button" class="tb-btn" id="cfg-test"><span class="zh-only">测试连接</span><span class="en-only">Test</span></button>
-        <button type="button" class="tb-btn accent" id="cfg-save"><span class="zh-only">保存</span><span class="en-only">Save</span></button>
-      </div>
-    </div>
+    <button type="button" data-sel="summary"><span class="zh-only">看精读</span><span class="en-only">Summary</span></button>
   </div>
 
   <!-- ANNOTATIONS MODAL -->
