@@ -56,6 +56,8 @@ Two things set it apart from a plain chat box:
 | **Your notes as context** | Reads your existing highlights and notes, so you can ask "summarize my highlights". |
 | **Persistence** | History is saved per attachment and restored next time; save any conversation as a Zotero note. |
 | **Provider-agnostic** | OpenAI `chat/completions`, OpenAI `responses`, Anthropic `messages`, and compatible gateways (DeepSeek, Moonshot, local Ollama / vLLM). |
+| **Local ACP agents** | Full **Agent Client Protocol (ACP v1)** support: connect any local ACP agent — **Antigravity (`agy`)**, **Claude Code**, **Codex**, **Gemini CLI**, **OpenCode**, or custom ACP binaries — zero API key needed. Includes an in-process loopback MCP server (`zotero_reader`, multimodal `view_figure` PNGs, MCP Resources & Prompts), materialized workspace skills (`AGENTS.md` / `CLAUDE.md` / `SKILL.md`), Orca-inspired 2-column Agent/Model/Effort/Mode picker, and inline trust-first permission cards. |
+| **Proxy support** | Configurable **Auto** (inherits login-shell env, Zotero `network.proxy.*`, and macOS system proxy), **Manual** (HTTP/HTTPS/SOCKS5), or **Direct** mode for both Direct HTTP API and ACP agent subprocesses, with automatic `127.0.0.1`/`localhost` loopback bypass so local MCP never breaks behind a proxy. |
 
 ## Install
 
@@ -71,6 +73,9 @@ Open **Settings → AI Reader**:
 
 | Field | Notes |
 |---|---|
+| Backend mode | **Direct HTTP API** (OpenAI / Anthropic) or **Local ACP Agent** (`agy` / Claude Code / Codex / Gemini CLI / OpenCode / custom). |
+| ACP Agent & policy | Auto-scan installed agents, test ACP handshake, override command/args/env or add custom agents, and pick tool permission policy (`trust-first` default). |
+| Network proxy | **Auto** (shell / system / Zotero proxy), **Manual** (`http://` / `https://` / `socks5://`), or **Direct**; `No Proxy` list always preserves loopback (`127.0.0.1,localhost,::1`). |
 | API format | **Auto** picks by model name (Claude → `/messages`, OpenAI → `/responses`), or force one. |
 | Base URL | A bare host gets `/v1` appended; `http` is upgraded to `https`. |
 | API Key | Your key. |
@@ -135,6 +140,7 @@ Thanks to the [LINUX DO](https://linux.do) community for their support and feedb
 
 | Project | Borrowed |
 |---|---|
+| [stablyai/orca](https://github.com/stablyai/orca) | ACP protocol integration, 2-column Agent/Model/Effort/Mode picker UX, legacy model folding, and quiet inline permission cards |
 | [Moonlight](https://www.themoonlight.io/zh) | Integrated reading-assistant model |
 | [yilewang/llm-for-zotero](https://github.com/yilewang/llm-for-zotero) | Sidebar panel layout |
 | [papersgpt/papersgpt-for-zotero](https://github.com/papersgpt/papersgpt-for-zotero) | In-Zotero Q&A engineering |

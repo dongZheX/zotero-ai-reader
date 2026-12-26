@@ -10,6 +10,9 @@ const repoRoot = path.join(__dirname, '..');
 const MODULES = [
   'content/aireader.js',
   'content/net.js',
+  'content/acp-registry.js',
+  'content/acp-mcp.js',
+  'content/acp.js',
   'content/prompts.js',
   'content/share.js',
   'content/blocks.js',

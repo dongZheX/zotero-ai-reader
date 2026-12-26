@@ -18,6 +18,12 @@ aireader-chat-send = Send
 aireader-explain = Explain
 
 aireader-prefs-title = AI Reader
+aireader-prefs-backend = Backend mode
+aireader-prefs-acp-agent = Active ACP Agent
+aireader-prefs-acp-policy = Tool permission policy
+aireader-prefs-proxy-mode = Network proxy
+aireader-prefs-proxy-url = Proxy URL
+aireader-prefs-no-proxy = Bypass (No Proxy)
 aireader-prefs-format = API format
 aireader-prefs-baseurl = Base URL
 aireader-prefs-apikey = API Key

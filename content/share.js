@@ -559,7 +559,8 @@ Object.assign(AIReader, {
       bubble.textContent = "";
       const label = this._el(state.doc, "div", "aireader-trans-label"); bubble.appendChild(label);
       const barOuter = this._el(state.doc, "div", "aireader-progress"); const barFill = this._el(state.doc, "div", "aireader-progress-fill"); barOuter.appendChild(barFill); bubble.appendChild(barOuter);
-      const limit = Math.max(1, Math.min(8, Number(this.getPref("maxParallelTools")) || 3));
+      const rawLimit = Math.max(1, Math.min(8, Number(this.getPref("maxParallelTools")) || 3));
+      const limit = (this._isACP && this._isACP()) ? Math.min(rawLimit, 3) : rawLimit;
       let doneU = 0;
       const paint = () => { const pct = Math.round((doneU / units.length) * 100); barFill.style.width = pct + "%"; label.textContent = "翻译中… 已完成 " + doneU + " / " + units.length + " 段（" + pct + "%）· 并发 " + limit; };
       paint();

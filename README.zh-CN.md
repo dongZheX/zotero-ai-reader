@@ -56,6 +56,8 @@ Zotero 条目面板侧栏里的一个对话框。选中一篇论文就能提问�
 | **你的标注作为上下文** | 读取你已有的高亮和笔记，于是可问「总结我的高亮」。 |
 | **持久化** | 对话历史按附件保存、下次恢复；任意对话可存为 Zotero 笔记。 |
 | **不绑定厂商** | OpenAI `chat/completions`、OpenAI `responses`、Anthropic `messages`，以及兼容网关（DeepSeek、Moonshot、本地 Ollama / vLLM）。 |
+| **本地 ACP Agent** | 完整支持 **Agent Client Protocol (ACP v1)**：一键接入本机任意 ACP Agent——**Antigravity (`agy`)**、**Claude Code**、**Codex**、**Gemini CLI**、**OpenCode** 或自定义 ACP 程序，无需填 API Key。内置本地回环 MCP 服务器（`zotero_reader`，支持原图多模态 `view_figure` 与 MCP Resources/Prompts）、自动落盘 Zotero 阅读/分享 Skills（`AGENTS.md` / `CLAUDE.md` / `SKILL.md`）、借鉴 Orca 的双栏 Agent/模型/思考深度/模式选择器与内联首次信任授权卡片。 |
+| **网络代理支持** | 同时支持直连 HTTP API 与 ACP Agent 子进程：**自动**（继承 Login Shell 环境变量 / Zotero 代理 / macOS 系统代理）、**手动**（HTTP/HTTPS/SOCKS5）或**直连**模式，并强制排除 `127.0.0.1`/`localhost` 回环，确保代理环境下本地 MCP 稳定可用。 |
 
 ## 安装
 
@@ -71,6 +73,9 @@ Zotero 条目面板侧栏里的一个对话框。选中一篇论文就能提问�
 
 | 项 | 说明 |
 |---|---|
+| 后端模式 | **直连 API**（OpenAI / Anthropic HTTP）或 **本地 Agent（ACP）**（`agy` / Claude Code / Codex / Gemini CLI / OpenCode / 自定义）。 |
+| ACP Agent 与权限 | 支持扫描本机 Agent、测试 ACP 连接、覆盖命令/参数/环境变量、添加自定义 Agent，以及选择工具权限策略（默认「首次确认后默认放行」）。 |
+| 网络代理 | **自动**（继承 Shell / 系统 / Zotero 代理）、**手动指定**（`http://` / `https://` / `socks5://`）或**直连**；不走代理列表始终保留本机回环（`127.0.0.1,localhost,::1`）。 |
 | 接口格式 | **自动**按模型名选择（Claude → `/messages`，OpenAI → `/responses`），也可手动指定。 |
 | Base URL | 只填主机名会自动补 `/v1`，`http` 自动升级为 `https`。 |
 | API Key | 你的密钥。 |
@@ -135,6 +140,7 @@ node scripts/zdev.mjs -f snippet.js              # 或从文件读
 
 | 项目 | 借鉴之处 |
 |---|---|
+| [stablyai/orca](https://github.com/stablyai/orca) | ACP 协议接入设计、双栏多 Agent / 模型 / 思考深度 / 模式选择器交互、旧版模型折叠与内联权限卡片 |
 | [Moonlight](https://www.themoonlight.io/zh) | 一体化阅读助手的交互范式 |
 | [yilewang/llm-for-zotero](https://github.com/yilewang/llm-for-zotero) | 侧栏对话面板布局 |
 | [papersgpt/papersgpt-for-zotero](https://github.com/papersgpt/papersgpt-for-zotero) | Zotero 内 AI 问答的工程实践 |

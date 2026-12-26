@@ -4,99 +4,205 @@
     <label><html:h2 data-l10n-id="aireader-prefs-title">AI Reader</html:h2></label>
 
     <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-format" control="aireader-format">API format</label>
-      <menulist id="aireader-format" native="true" preference="extensions.zotero.aireader.apiFormat">
+      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-backend" control="aireader-backend">后端模式 Backend</label>
+      <menulist id="aireader-backend" native="true" preference="extensions.zotero.aireader.backend">
         <menupopup>
-          <menuitem label="自动（按模型选择） Auto by model" value="auto"/>
-          <menuitem label="OpenAI /chat/completions" value="chat"/>
-          <menuitem label="OpenAI /responses" value="responses"/>
-          <menuitem label="Anthropic /messages" value="anthropic"/>
+          <menuitem label="直连 API（OpenAI / Anthropic HTTP）" value="http"/>
+          <menuitem label="本地 Agent（ACP 协议：agy / Claude Code / Codex / 自定义…）" value="acp"/>
         </menupopup>
       </menulist>
     </hbox>
 
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-baseurl" control="aireader-baseurl">Base URL</label>
-      <html:input id="aireader-baseurl" type="text" style="flex:1;"
-                  preference="extensions.zotero.aireader.baseURL"
-                  placeholder="https://api.openai.com/v1"/>
-    </hbox>
+    <!-- ===== Direct HTTP API Settings ===== -->
+    <vbox id="aireader-http-section" style="margin-top:6px;">
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-format" control="aireader-format">API format</label>
+        <menulist id="aireader-format" native="true" preference="extensions.zotero.aireader.apiFormat">
+          <menupopup>
+            <menuitem label="自动（按模型选择） Auto by model" value="auto"/>
+            <menuitem label="OpenAI /chat/completions" value="chat"/>
+            <menuitem label="OpenAI /responses" value="responses"/>
+            <menuitem label="Anthropic /messages" value="anthropic"/>
+          </menupopup>
+        </menulist>
+      </hbox>
 
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-apikey" control="aireader-apikey">API Key</label>
-      <html:input id="aireader-apikey" type="password" style="flex:1;"
-                  preference="extensions.zotero.aireader.apiKey"/>
-    </hbox>
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-baseurl" control="aireader-baseurl">Base URL</label>
+        <html:input id="aireader-baseurl" type="text" style="flex:1;"
+                    preference="extensions.zotero.aireader.baseURL"
+                    placeholder="https://api.openai.com/v1"/>
+      </hbox>
 
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-model" control="aireader-model">Model</label>
-      <html:input id="aireader-model" type="text" style="flex:1;"
-                  preference="extensions.zotero.aireader.model"
-                  placeholder="gpt-4o-mini"/>
-    </hbox>
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-apikey" control="aireader-apikey">API Key</label>
+        <html:input id="aireader-apikey" type="password" style="flex:1;"
+                    preference="extensions.zotero.aireader.apiKey"/>
+      </hbox>
 
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-language" control="aireader-language">Output language</label>
-      <menulist id="aireader-language" native="true" preference="extensions.zotero.aireader.language">
-        <menupopup>
-          <menuitem label="中文" value="中文"/>
-          <menuitem label="English" value="English"/>
-          <menuitem label="日本語" value="日本語"/>
-        </menupopup>
-      </menulist>
-    </hbox>
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-model" control="aireader-model">Model</label>
+        <html:input id="aireader-model" type="text" style="flex:1;"
+                    preference="extensions.zotero.aireader.model"
+                    placeholder="gpt-4o-mini"/>
+      </hbox>
 
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-temperature" control="aireader-temperature">Temperature</label>
-      <html:input id="aireader-temperature" type="text" size="6"
-                  placeholder="默认 / default"
-                  preference="extensions.zotero.aireader.temperature"/>
-      <label class="aireader-pref-hint" style="opacity:0.6; font-size:0.9em; margin-inline-start:8px;" data-l10n-id="aireader-prefs-temperature-hint">Leave blank to use the model's default (required for some models, e.g. GPT reasoning models).</label>
-    </hbox>
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-temperature" control="aireader-temperature">Temperature</label>
+        <html:input id="aireader-temperature" type="text" size="6"
+                    placeholder="默认 / default"
+                    preference="extensions.zotero.aireader.temperature"/>
+        <label class="aireader-pref-hint" style="opacity:0.6; font-size:0.9em; margin-inline-start:8px;" data-l10n-id="aireader-prefs-temperature-hint">Leave blank to use the model's default (required for some models, e.g. GPT reasoning models).</label>
+      </hbox>
 
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-maxchars" control="aireader-maxchars">Max characters sent</label>
-      <html:input id="aireader-maxchars" type="number" size="8"
-                  preference="extensions.zotero.aireader.maxChars"/>
-    </hbox>
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-maxtokens" control="aireader-maxtokens">Max output tokens (0 = unlimited)</label>
+        <html:input id="aireader-maxtokens" type="number" size="8"
+                    preference="extensions.zotero.aireader.maxTokens"
+                    placeholder="0"/>
+      </hbox>
 
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-maxtokens" control="aireader-maxtokens">Max output tokens (0 = unlimited)</label>
-      <html:input id="aireader-maxtokens" type="number" size="8"
-                  preference="extensions.zotero.aireader.maxTokens"
-                  placeholder="0"/>
-    </hbox>
-
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-parallel" control="aireader-parallel">并行读图/工具数 Parallel tools (1 = 串行)</label>
-      <html:input id="aireader-parallel" type="number" size="4" min="1" max="8"
-                  preference="extensions.zotero.aireader.maxParallelTools"
-                  placeholder="3"/>
-    </hbox>
-
-    <hbox align="center">
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-serperkey" control="aireader-serperkey">Serper API Key (web search)</label>
-      <html:input id="aireader-serperkey" type="password" style="flex:1;"
-                  preference="extensions.zotero.aireader.serperKey"
-                  placeholder="serper.dev — required for web_search"/>
-    </hbox>
-
-    <hbox align="center">
-      <checkbox id="aireader-syncchats" native="true"
-                preference="extensions.zotero.aireader.syncChats"
-                label="同步对话记录 Sync chats（额外写入一条会随 Zotero 同步的笔记，多机恢复）"/>
-    </hbox>
-
-    <vbox>
-      <label class="aireader-pref-label" data-l10n-id="aireader-prefs-customprompt" control="aireader-customprompt">自定义指令 Custom instructions（追加到系统提示，可留空）</label>
-      <html:textarea id="aireader-customprompt" rows="5" style="flex:1; width:100%; font-family:-moz-fixed; resize:vertical;"
-                     preference="extensions.zotero.aireader.customPrompt"
-                     placeholder="例如：多用列表、保留英文术语、回答更简短、特定领域偏好…（不会覆盖引用/工具/画图规则）"/>
+      <hbox align="center" style="margin-top:4px;">
+        <button id="aireader-test" data-l10n-id="aireader-prefs-test" label="Test connection"/>
+        <label id="aireader-test-result" style="margin-inline-start: 8px;"/>
+      </hbox>
     </vbox>
 
-    <hbox align="center">
-      <button id="aireader-test" data-l10n-id="aireader-prefs-test" label="Test connection"/>
-      <label id="aireader-test-result" style="margin-inline-start: 8px;"/>
-    </hbox>
+    <!-- ===== Local ACP Agent Settings ===== -->
+    <vbox id="aireader-acp-section" style="margin-top:6px; gap:6px;">
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-acp-agent" control="aireader-acp-agent">ACP Agent</label>
+        <html:select id="aireader-acp-agent" style="flex:1; min-height:24px;"></html:select>
+        <button id="aireader-acp-scan" label="扫描本机" style="margin-inline-start:6px;"/>
+        <button id="aireader-acp-test" label="测试 ACP 连接" style="margin-inline-start:4px;"/>
+      </hbox>
+
+      <label id="aireader-acp-status" style="opacity:0.8; font-size:0.9em; white-space:pre-wrap;"></label>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" control="aireader-acp-cmd">命令路径覆盖 (可选)</label>
+        <html:input id="aireader-acp-cmd" type="text" style="flex:1;"
+                    placeholder="留空自动探测（如 /Users/.../.local/bin/agy）"/>
+      </hbox>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" control="aireader-acp-args">启动参数覆盖 (可选)</label>
+        <html:input id="aireader-acp-args" type="text" style="flex:1;"
+                    placeholder="留空使用默认参数（如 acp 或 --acp）"/>
+      </hbox>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" control="aireader-acp-env">环境变量 JSON (可选)</label>
+        <html:input id="aireader-acp-env" type="text" style="flex:1;"
+                    placeholder='{"KEY":"VALUE"}'/>
+        <button id="aireader-acp-save-override" label="保存该 Agent 设置" style="margin-inline-start:6px;"/>
+        <button id="aireader-acp-del-custom" label="删除自定义" style="margin-inline-start:4px; display:none;"/>
+      </hbox>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-acp-policy" control="aireader-acp-policy">工具权限策略</label>
+        <menulist id="aireader-acp-policy" native="true" preference="extensions.zotero.aireader.acpPermissionPolicy">
+          <menupopup>
+            <menuitem label="首次确认后默认放行（推荐）" value="trust-first"/>
+            <menuitem label="智能放行（只读/联网自动通过，写入/命令确认）" value="auto-safe"/>
+            <menuitem label="每次确认（所有外部工具弹卡片）" value="ask"/>
+            <menuitem label="全部自动放行" value="auto-all"/>
+          </menupopup>
+        </menulist>
+        <button id="aireader-acp-trust-toggle" label="重置首次授权" style="margin-inline-start:6px;"/>
+      </hbox>
+
+      <hbox align="center">
+        <checkbox id="aireader-acp-light" native="true"
+                  preference="extensions.zotero.aireader.acpLightHelpers"
+                  label="辅助任务轻量模式（划词解释 / 翻译跳过默认 Skills，首轮更快更省，如 agy）"/>
+      </hbox>
+
+      <groupbox style="margin-top:4px; padding:6px;">
+        <label style="font-weight:600; font-size:0.92em;">添加自定义 ACP Agent（支持任意本机 ACP 程序）</label>
+        <hbox align="center" style="margin-top:4px; gap:4px;">
+          <html:input id="aireader-acp-new-name" type="text" style="width:120px;" placeholder="名称（如 Goose）"/>
+          <html:input id="aireader-acp-new-cmd" type="text" style="flex:1;" placeholder="可执行命令或绝对路径（如 goose）"/>
+          <html:input id="aireader-acp-new-args" type="text" style="width:140px;" placeholder="参数（如 acp）"/>
+          <button id="aireader-acp-add-custom" label="+ 添加"/>
+        </hbox>
+      </groupbox>
+    </vbox>
+
+    <!-- ===== Shared Settings (HTTP & ACP) ===== -->
+    <vbox style="margin-top:10px; border-top:1px solid rgba(127,127,127,0.2); padding-top:8px;">
+      <!-- Network Proxy (applies to BOTH Direct HTTP API and Local ACP Agents) -->
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-proxy-mode" control="aireader-proxy-mode">网络代理 Proxy</label>
+        <menulist id="aireader-proxy-mode" native="true" preference="extensions.zotero.aireader.proxyMode">
+          <menupopup>
+            <menuitem label="自动（继承 Shell / 系统 / Zotero 代理）" value="auto"/>
+            <menuitem label="手动指定代理地址（HTTP / HTTPS / SOCKS5）" value="manual"/>
+            <menuitem label="直连（不使用代理）" value="direct"/>
+          </menupopup>
+        </menulist>
+        <button id="aireader-proxy-refresh" label="刷新检测" style="margin-inline-start:6px;"/>
+      </hbox>
+
+      <hbox id="aireader-proxy-url-row" align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-proxy-url" control="aireader-proxy-url">代理地址 Proxy URL</label>
+        <html:input id="aireader-proxy-url" type="text" style="flex:1;"
+                    preference="extensions.zotero.aireader.proxyURL"
+                    placeholder="http://127.0.0.1:7890 或 socks5://127.0.0.1:7890"/>
+      </hbox>
+
+      <hbox id="aireader-no-proxy-row" align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-no-proxy" control="aireader-no-proxy">不走代理 No Proxy</label>
+        <html:input id="aireader-no-proxy" type="text" style="flex:1;"
+                    preference="extensions.zotero.aireader.noProxy"
+                    placeholder="127.0.0.1,localhost,::1,*.internal"/>
+      </hbox>
+
+      <label id="aireader-proxy-status" style="opacity:0.78; font-size:0.88em; margin-bottom:6px; white-space:pre-wrap;"></label>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-language" control="aireader-language">Output language</label>
+        <menulist id="aireader-language" native="true" preference="extensions.zotero.aireader.language">
+          <menupopup>
+            <menuitem label="中文" value="中文"/>
+            <menuitem label="English" value="English"/>
+            <menuitem label="日本語" value="日本語"/>
+          </menupopup>
+        </menulist>
+      </hbox>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-maxchars" control="aireader-maxchars">Max characters sent</label>
+        <html:input id="aireader-maxchars" type="number" size="8"
+                    preference="extensions.zotero.aireader.maxChars"/>
+      </hbox>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-parallel" control="aireader-parallel">并行读图/工具数 Parallel tools (1 = 串行)</label>
+        <html:input id="aireader-parallel" type="number" size="4" min="1" max="8"
+                    preference="extensions.zotero.aireader.maxParallelTools"
+                    placeholder="3"/>
+      </hbox>
+
+      <hbox align="center">
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-serperkey" control="aireader-serperkey">Serper API Key (web search)</label>
+        <html:input id="aireader-serperkey" type="password" style="flex:1;"
+                    preference="extensions.zotero.aireader.serperKey"
+                    placeholder="serper.dev — required for web_search"/>
+      </hbox>
+
+      <hbox align="center">
+        <checkbox id="aireader-syncchats" native="true"
+                  preference="extensions.zotero.aireader.syncChats"
+                  label="同步对话记录 Sync chats（额外写入一条会随 Zotero 同步的笔记，多机恢复）"/>
+      </hbox>
+
+      <vbox>
+        <label class="aireader-pref-label" data-l10n-id="aireader-prefs-customprompt" control="aireader-customprompt">自定义指令 Custom instructions（追加到系统提示，可留空）</label>
+        <html:textarea id="aireader-customprompt" rows="5" style="flex:1; width:100%; font-family:-moz-fixed; resize:vertical;"
+                       preference="extensions.zotero.aireader.customPrompt"
+                       placeholder="例如：多用列表、保留英文术语、回答更简短、特定领域偏好…（不会覆盖引用/工具/画图规则）"/>
+      </vbox>
+    </vbox>
   </groupbox>
 </vbox>

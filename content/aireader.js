@@ -149,6 +149,7 @@ AIReader = {
 
   // ---------------------------------------------------------- registration
   async registerAll() {
+    try { Zotero.AIReader = this; } catch (e) {}
     this.registerSection();
     await this.registerPrefs();
     this.registerReaderPopup();
@@ -157,13 +158,18 @@ AIReader = {
 
   unregisterAll() {
     let flushPromise = null;
+    let acpPromise = null;
     try { if (this._flushSyncedChats) flushPromise = this._flushSyncedChats(); } catch (e) {}
+    try { if (this.acpShutdown) acpPromise = this.acpShutdown(); } catch (e) {}
+    try { if (this._unregisterProxyFilter) this._unregisterProxyFilter(); } catch (e) {}
     try { Zotero.ItemPaneManager.unregisterSection("ai-reader-summary"); } catch (e) {}
     try { if (this._prefPaneID) Zotero.PreferencePanes.unregister(this._prefPaneID); } catch (e) {}
     try { if (this._selectionHandler) Zotero.Reader.unregisterEventListener("renderTextSelectionPopup", this._selectionHandler); } catch (e) {}
     try { if (this._ctxHandler) { Zotero.Reader.unregisterEventListener("createViewContextMenu", this._ctxHandler); Zotero.Reader.unregisterEventListener("createSelectorContextMenu", this._ctxHandler); } } catch (e) {}
     try { this.stopDevBridge(); } catch (e) {}
-    return flushPromise || Promise.resolve();
+    try { if (Zotero.AIReader === this) delete Zotero.AIReader; } catch (e) {}
+    const jobs = [flushPromise, acpPromise].filter(Boolean);
+    return jobs.length ? Promise.allSettled(jobs) : Promise.resolve();
   },
 
   // ---------------------------------------------------------- dev bridge
@@ -286,13 +292,18 @@ AIReader = {
     } catch (e) { return ""; }
   },
 
+  _isBackendReady() {
+    if (this._isACP && this._isACP()) return !!this._acpActiveAgent();
+    return !!this.getPref("apiKey");
+  },
+
   onReaderContextMenu(event) {
     try {
       const { reader, append } = event;
       if (typeof append !== "function") return;
       const text = this._readerSelection(reader);
       if (!text) return;
-      if (!this.getPref("apiKey")) return;
+      if (!this._isBackendReady()) return;
       const lang = this.getPref("language") || "中文";
       // 问 AI = 把选中原文作为引用填进右侧输入框，自己接着提问
       append({ label: "在右侧问 AI（引用到输入框）", onCommand: () => this.quoteSelection(reader, text) });
@@ -352,7 +363,12 @@ AIReader = {
 
 
   _noteFooter() {
-    const model = this.getPref("model") || "";
+    let model = this.getPref("model") || "";
+    if (this._isACP && this._isACP()) {
+      const aid = this._acpActiveAgentId();
+      const cached = this._acpMetaCache && this._acpMetaCache.get(aid);
+      model = this._acpDisplaySummary(aid, cached && cached.config).fullLabel;
+    }
     const when = new Date().toLocaleString();
     return '<p style="color:#9aa0a6;font-size:0.85em">— AI Reader · ' + this._escapeHTML(model) + " · " + this._escapeHTML(when) + "</p>\n";
   },

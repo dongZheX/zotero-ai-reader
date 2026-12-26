@@ -175,58 +175,100 @@ Object.assign(AIReader, {
     let firstUser = (kind === "deck" ? "请为这篇论文做一套放映幻灯。" : "请为这篇论文写一篇图文并茂的深度长文。") + flowHint + (canReview ? "用 render_preview 看真实渲染效果、发现问题就改，" : "") + "最后 finalize。";
     if (!structural) { try { firstUser += "\n\n论文正文：\n\n" + this.buildContextBounded(blocks); } catch (e) {} }
     const messages = [{ role: "system", content: sys }, { role: "user", content: firstUser }];
-    const tools = this._shapeTools(fmt, this._shareAgentToolDecls(kind, canReview, { sections: structural, figures: caps.regions }));
+    const rawToolDecls = this._shareAgentToolDecls(kind, canReview, { sections: structural, figures: caps.regions });
+    const tools = this._shapeTools(fmt, rawToolDecls);
 
     let finalized = false;
     try {
-      let nudged = false;
-      for (let turn = 0; turn < MAX_TURNS && !finalized; turn++) {
-        if (state.cancel) break;
-        if (c.writes >= c.maxWrites) { statusRow.textContent = "已达写入上限，正在定稿…"; }
-        this.setStatus(state, "生成中… 第 " + (turn + 1) + " 步", "busy");
-        let data;
-        const ab = this._abortGuard(() => state.cancel);
-        try {
-          const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) }, { abortSignal: ab.signal });
-          if (state.cancel) break;
-          const raw = await resp.text();
-          if (state.cancel) break;
-          if (!resp.ok) throw this._fail(resp, raw);
-          data = this._parseOrThrow(raw);
-          if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-        } catch (e) {
-          if (state.cancel) break;
-          this.log("agentShare turn error: " + e); statusRow.textContent = "请求失败：" + String(e.message || e).slice(0, 80); break;
-        } finally { ab.dispose(); }
-        if (state.cancel) break;
-        const parsed = this._parseToolCalls(fmt, data);
-        if (!parsed.calls.length) {
-          // No tool call: nudge once if nothing written yet, else treat the plain
-          // reply as the model deciding it's done (fall back to finalize).
-          if (!nudged && this._sortedUnits(c.units).length === 0) { nudged = true; this._pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：" + (structural ? "先 list_sections，再逐个 write_unit，" : "直接逐个 write_unit，") + (canReview ? "用 render_preview 自查，" : "") + "最后 finalize。" }); continue; }
-          break;
-        }
-        this._pushAssistantToolTurn(fmt, messages, parsed);
-        const results = [];
-        const slots = await this._runToolCalls(state, c, parsed.calls);
-        parsed.calls.forEach((call, i) => {
-          const r = slots[i];
-          const okCall = !(r.render && /✕/.test(r.render.outcome || ""));
-          // Compact progress: only unit writes/previews touch the checklist; the
-          // paper-reading tools just update the one status line (no per-call rows).
-          if (call.name === "write_unit" && okCall) { const idx = parseInt(call.args.index, 10); if (!isNaN(idx)) { upsertUnit(idx, (c.units[idx] && c.units[idx].title) || call.args.title, false); statusRow.textContent = "已写第 " + (idx + 1) + " " + unitWord + "，继续…"; } }
-          else if (call.name === "render_preview" && okCall) { const idx = parseInt(call.args.index, 10); if (!isNaN(idx)) { upsertUnit(idx, c.units[idx] && c.units[idx].title, true); statusRow.textContent = "校对第 " + (idx + 1) + " " + unitWord + "…"; } }
-          else if (call.name === "finalize") { statusRow.textContent = "正在定稿…"; }
-          else if (call.name === "read_section" || call.name === "list_sections" || call.name === "list_figures") { statusRow.textContent = "正在通读论文…"; }
-          else if (call.name === "view_figure") { statusRow.textContent = "正在看论文图表…"; }
-          results.push({ id: call.id, name: call.name, output: r.output });
-          if (r.finish) finalized = true;
+      if (this._isACP && this._isACP()) {
+        let stepCount = 0;
+        const resPrompts = this._acpMcpResourcesAndPrompts ? this._acpMcpResourcesAndPrompts(state, c, caps) : {};
+        c.multimodalFigure = !!canReview;
+        this.setStatus(state, "ACP 生成中…", "busy");
+        await this.acpRunOneShot(messages, {
+          light: false,
+          shouldStop: () => state.cancel,
+          mcpSpec: Object.assign({
+            tools: rawToolDecls,
+            execTool: async (name, args) => {
+              const r = await this._execShareTool(state, c, { name, args });
+              if (name === "finalize" && r) {
+                r.output = JSON.stringify({ ok: true, units: this._sortedUnits(c.units).length, note: "已定稿，请用一句话简短确认即可，不要再调用工具。" });
+              }
+              return r;
+            },
+            onToolStart: (name) => {
+              stepCount++;
+              this.setStatus(state, "生成中… 第 " + stepCount + " 步 (" + name + ")", "busy");
+            },
+            onToolEnd: (name, args, r) => {
+              const okCall = !(r && r.render && /✕/.test(r.render.outcome || ""));
+              if (name === "write_unit" && okCall) {
+                const idx = parseInt(args && args.index, 10);
+                if (!isNaN(idx)) { upsertUnit(idx, (c.units[idx] && c.units[idx].title) || (args && args.title), false); statusRow.textContent = "已写第 " + (idx + 1) + " " + unitWord + "，继续…"; }
+              } else if (name === "render_preview" && okCall) {
+                const idx = parseInt(args && args.index, 10);
+                if (!isNaN(idx)) { upsertUnit(idx, c.units[idx] && c.units[idx].title, true); statusRow.textContent = "校对第 " + (idx + 1) + " " + unitWord + "…"; }
+              } else if (name === "finalize") { statusRow.textContent = "正在定稿…"; }
+              else if (name === "read_section" || name === "list_sections" || name === "list_figures") { statusRow.textContent = "正在通读论文…"; }
+              else if (name === "view_figure") { statusRow.textContent = "正在看论文图表…"; }
+              if (r && r.finish) finalized = true;
+              setHead();
+              anchorTop();
+            },
+          }, resPrompts),
+          onPermission: (params, info) => this._renderAcpPermissionCard(state, bubble, params, info),
         });
-        setHead();
-        this._pushToolResults(fmt, messages, results);
-        anchorTop(); // keep the headline + checklist readable from the top (the
-        // section can be short when stacked below other sidebar panels — pinning
-        // to the bottom would bury everything but the last row)
+      } else {
+        let nudged = false;
+        for (let turn = 0; turn < MAX_TURNS && !finalized; turn++) {
+          if (state.cancel) break;
+          if (c.writes >= c.maxWrites) { statusRow.textContent = "已达写入上限，正在定稿…"; }
+          this.setStatus(state, "生成中… 第 " + (turn + 1) + " 步", "busy");
+          let data;
+          const ab = this._abortGuard(() => state.cancel);
+          try {
+            const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) }, { abortSignal: ab.signal });
+            if (state.cancel) break;
+            const raw = await resp.text();
+            if (state.cancel) break;
+            if (!resp.ok) throw this._fail(resp, raw);
+            data = this._parseOrThrow(raw);
+            if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+          } catch (e) {
+            if (state.cancel) break;
+            this.log("agentShare turn error: " + e); statusRow.textContent = "请求失败：" + String(e.message || e).slice(0, 80); break;
+          } finally { ab.dispose(); }
+          if (state.cancel) break;
+          const parsed = this._parseToolCalls(fmt, data);
+          if (!parsed.calls.length) {
+            // No tool call: nudge once if nothing written yet, else treat the plain
+            // reply as the model deciding it's done (fall back to finalize).
+            if (!nudged && this._sortedUnits(c.units).length === 0) { nudged = true; this._pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：" + (structural ? "先 list_sections，再逐个 write_unit，" : "直接逐个 write_unit，") + (canReview ? "用 render_preview 自查，" : "") + "最后 finalize。" }); continue; }
+            break;
+          }
+          this._pushAssistantToolTurn(fmt, messages, parsed);
+          const results = [];
+          const slots = await this._runToolCalls(state, c, parsed.calls);
+          parsed.calls.forEach((call, i) => {
+            const r = slots[i];
+            const okCall = !(r.render && /✕/.test(r.render.outcome || ""));
+            // Compact progress: only unit writes/previews touch the checklist; the
+            // paper-reading tools just update the one status line (no per-call rows).
+            if (call.name === "write_unit" && okCall) { const idx = parseInt(call.args.index, 10); if (!isNaN(idx)) { upsertUnit(idx, (c.units[idx] && c.units[idx].title) || call.args.title, false); statusRow.textContent = "已写第 " + (idx + 1) + " " + unitWord + "，继续…"; } }
+            else if (call.name === "render_preview" && okCall) { const idx = parseInt(call.args.index, 10); if (!isNaN(idx)) { upsertUnit(idx, c.units[idx] && c.units[idx].title, true); statusRow.textContent = "校对第 " + (idx + 1) + " " + unitWord + "…"; } }
+            else if (call.name === "finalize") { statusRow.textContent = "正在定稿…"; }
+            else if (call.name === "read_section" || call.name === "list_sections" || call.name === "list_figures") { statusRow.textContent = "正在通读论文…"; }
+            else if (call.name === "view_figure") { statusRow.textContent = "正在看论文图表…"; }
+            results.push({ id: call.id, name: call.name, output: r.output });
+            if (r.finish) finalized = true;
+          });
+          setHead();
+          this._pushToolResults(fmt, messages, results);
+          anchorTop(); // keep the headline + checklist readable from the top (the
+          // section can be short when stacked below other sidebar panels — pinning
+          // to the bottom would bury everything but the last row)
+        }
       }
 
       const units = this._sortedUnits(c.units);

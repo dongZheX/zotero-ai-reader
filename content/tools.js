@@ -276,6 +276,9 @@ Object.assign(AIReader, {
         if (total > 9000) break;
       }
       const truncated = endIdx < s.blockIds.length;
+      if (c && typeof c.onReadBlockIds === "function") {
+        try { c.onReadBlockIds(lines.map((l) => l.id)); } catch (e) {}
+      }
       const btext = lines.map((l) => "[B" + l.id + " p" + l.page + "] " + l.text).join("\n");
       if (attKey) {
         const prev = this._readFor(attKey).get(idx);
@@ -314,6 +317,29 @@ Object.assign(AIReader, {
       return { output: JSON.stringify(figs.map((f) => ({ id: f.id, page: f.pageLabel, kind: this.figKind(f.type), caption: (f.text || "").slice(0, 80) }))),
         render: { label: "列出图表", outcome: "→ " + figs.length + " 个", bodyText: figs.map((f) => "[B" + f.id + " p" + f.pageLabel + "] " + this.figKind(f.type) + (f.text ? ": " + f.text.slice(0, 60) : "")).join("\n") || "（无图表）" } };
     }
+    if (name === "get_paper_info") {
+      const info = (typeof this._paperInfo === "function") ? this._paperInfo(state) : {};
+      const caps = (typeof this._docCaps === "function") ? this._docCaps(state.attachment) : {};
+      const payload = Object.assign({}, info, {
+        docType: caps.label || "PDF",
+        sectionsCount: (c.sections || []).length,
+        blocksCount: (state.blocks || []).length,
+        capabilities: { regions: !!caps.regions, annotate: !!caps.annotate, navigate: caps.navigate || "none" },
+      });
+      return {
+        output: JSON.stringify(payload),
+        render: { label: "论文信息", brief: (info.title || "").slice(0, 40), outcome: "→ 元数据", bodyText: JSON.stringify(payload, null, 2) },
+      };
+    }
+    if (name === "get_user_annotations") {
+      const anns = (typeof this.getUserAnnotations === "function" && state && state.attachment)
+        ? await this.getUserAnnotations(state.attachment)
+        : [];
+      return {
+        output: JSON.stringify({ count: anns.length, annotations: anns }),
+        render: { label: "我的标注", outcome: "→ " + anns.length + " 条", bodyText: anns.join("\n") || "（暂无用户高亮/批注）" },
+      };
+    }
     if (name === "view_figure") {
       const figId = Number(args.id);
       const b = c.byId.get(figId);
@@ -321,6 +347,17 @@ Object.assign(AIReader, {
       try {
         const dataURI = await this._docReader(state.attachment).renderRegion(state.attachment, b);
         if (!dataURI) return { output: JSON.stringify({ error: "this document has no renderable figure regions" }), render: { label: "看图", brief: "id " + args.id, outcome: "✕ 不支持" } };
+        // In multimodal ACP mode, hand the rendered PNG directly to the active
+        // ACP agent via MCP ImageContent (faster, lossless, zero nested sub-call).
+        if (c && c.multimodalFigure) {
+          const text = "第 " + b.pageLabel + " 页的" + this.figKind(b.type) + "（[B" + figId + "]）真实渲染图像如下" +
+            (b.text ? "，题注：" + b.text.slice(0, 200) : "") +
+            "。请直接结合图像内容分析坐标轴、数值、趋势与结论。";
+          return {
+            output: { text, images: [dataURI] },
+            render: { label: "看图", brief: this.figKind(b.type) + " p" + b.pageLabel, outcome: "→ 已传原图", jumpId: b.id },
+          };
+        }
         const lang = this.getPref("language") || "中文";
         const vm = this.buildVisionMessages(this._fmt(), lang, "请详细描述这张" + this.figKind(b.type) + "（第" + b.pageLabel + "页）展示的内容、坐标轴/变量、关键趋势与结论。", dataURI);
         const desc = (await this.callLLM(vm, sig ? { abortSignal: sig } : undefined)).trim();

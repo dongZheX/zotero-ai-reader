@@ -136,6 +136,11 @@ Object.assign(AIReader, {
   // blank read and wreck the content). Keyed by endpoint+format+model so
   // switching models in the UI re-probes instead of sticking to a stale verdict.
   _visionProbeKey() {
+    if (this._isACP && this._isACP()) {
+      const aid = this._acpActiveAgentId();
+      const pref = this._acpAgentPref ? this._acpAgentPref(aid) : {};
+      return ["acp", aid, pref.model || ""].join("|");
+    }
     const k = String(this.getPref("apiKey") || "").trim();
     const kf = k ? (k.length + ":" + k.slice(-6)) : "";
     return [this._normBase(), this._fmt(), (this.getPref("model") || "").trim(), kf].join("|");
@@ -145,6 +150,17 @@ Object.assign(AIReader, {
     return /abort|timeout|timed ?out|http 429|rate.?limit|http 5\d\d|network|failed to fetch|fetch failed|enotfound|econnrefused|socket hang|overloaded|网络请求失败/.test(m);
   },
   async _visionAvailable() {
+    if (this._isACP && this._isACP()) {
+      try {
+        const meta = await this.acpProbeAgent(this._acpActiveAgentId(), { force: false });
+        const caps = (meta && meta.capabilities) || {};
+        const p = caps.promptCapabilities || caps.prompt_capabilities || {};
+        return !!p.image;
+      } catch (e) {
+        this.log("ACP vision check failed: " + e);
+        return false;
+      }
+    }
     if (!this._visionProbes) this._visionProbes = new Map();
     if (!this._visionInflight) this._visionInflight = new Map();
     const key = this._visionProbeKey();

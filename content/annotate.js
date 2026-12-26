@@ -143,46 +143,84 @@ Object.assign(AIReader, {
     const tools = this._toolSchemas(fmt);
 
     try {
-      let finished = false, nudged = false;
-      for (let turn = 0; turn < MAX_TURNS && !finished; turn++) {
-        if (state.cancel) break;
-        if (run.keys.length >= MAX_ANN) { this._renderToolBlock(state, logWrap, { label: "提示", outcome: "已达标注上限" }); break; }
-        this.setStatus(state, "阅读中… 第 " + (turn + 1) + " 步", "busy");
-        let data;
-        const ab = this._abortGuard(() => state.cancel);
+      if (this._isACP && this._isACP()) {
+        const acpTools = this._agentTools();
+        const extTools = new Map();
+        const dcaps = this._docCaps(state.attachment);
+        const resPrompts = this._acpMcpResourcesAndPrompts ? this._acpMcpResourcesAndPrompts(state, c, dcaps) : {};
+        // Enable native multimodal MCP ImageContent for view_figure if agent supports images.
         try {
-          const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) }, { abortSignal: ab.signal });
-          if (state.cancel) break;
-          const raw = await resp.text();
-          if (state.cancel) break;
-          if (!resp.ok) throw this._fail(resp, raw);
-          data = this._parseOrThrow(raw);
-          if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-        } catch (e) {
-          if (state.cancel) break;
-          this.log("agent turn error: " + e); this._renderToolBlock(state, logWrap, { label: "请求失败", outcome: String(e.message || e).slice(0, 80) }); break;
-        } finally { ab.dispose(); }
-        if (state.cancel) break;
-        const parsed = this._parseToolCalls(fmt, data);
-        if (!parsed.calls.length) {
-          if (!nudged && run.keys.length === 0) { nudged = true; this._pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：先 list_sections，再 read_section，然后 highlight 关键句，最后 finish。" }); continue; }
-          if (parsed.text) { const t = this._el(state.doc, "div", "aireader-tool-thought", parsed.text); logWrap.appendChild(t); }
-          break;
-        }
-        this._pushAssistantToolTurn(fmt, messages, parsed);
-        const results = [];
-        const slots = await this._runToolCalls(state, c, parsed.calls);
-        parsed.calls.forEach((call, i) => {
-          steps++;
-          const r = slots[i];
-          this._appendToolGrouped(state, logWrap, grp, r.render);
-          results.push({ id: call.id, name: call.name, output: r.output });
-          if (r.finish) finished = true;
+          const conn = await this.acpGetConnection(this._acpActiveAgentId(), { light: false });
+          c.multimodalFigure = !!(this._acpSupportsImagePrompt && this._acpSupportsImagePrompt(conn));
+        } catch (e) {}
+        await this.acpRunOneShot(messages, {
+          light: false,
+          shouldStop: () => state.cancel,
+          mcpSpec: Object.assign({
+            tools: acpTools,
+            execTool: async (name, args) => {
+              const r = await this._execTool(state, c, { name, args });
+              if (name === "finish" && r) {
+                r.output = JSON.stringify({ ok: true, note: "已完成标注，请用一句话简短确认即可，不要再调用工具。" });
+              }
+              return r;
+            },
+            onToolStart: (name) => {
+              this.setStatus(state, "阅读中… 第 " + (steps + 1) + " 步 (" + name + ")", "busy");
+            },
+            onToolEnd: (_name, _args, res) => {
+              steps++;
+              if (res && res.render) this._appendToolGrouped(state, logWrap, grp, res.render);
+              setHead();
+              try { state.chatMsgs.scrollTop = state.chatMsgs.scrollHeight; } catch (e) {}
+            },
+          }, resPrompts),
+          onToolCall: (u) => this._acpRenderExternalTool(state, logWrap, extTools, u),
+          onToolUpdate: (u) => this._acpRenderExternalTool(state, logWrap, extTools, u),
+          onPermission: (params, info) => this._renderAcpPermissionCard(state, bubble, params, info),
         });
-        setHead();
-        this._pushToolResults(fmt, messages, results);
-        setHead();
-        try { state.chatMsgs.scrollTop = state.chatMsgs.scrollHeight; } catch (e) {}
+      } else {
+        let finished = false, nudged = false;
+        for (let turn = 0; turn < MAX_TURNS && !finished; turn++) {
+          if (state.cancel) break;
+          if (run.keys.length >= MAX_ANN) { this._renderToolBlock(state, logWrap, { label: "提示", outcome: "已达标注上限" }); break; }
+          this.setStatus(state, "阅读中… 第 " + (turn + 1) + " 步", "busy");
+          let data;
+          const ab = this._abortGuard(() => state.cancel);
+          try {
+            const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._toolBody(fmt, messages, tools) }, { abortSignal: ab.signal });
+            if (state.cancel) break;
+            const raw = await resp.text();
+            if (state.cancel) break;
+            if (!resp.ok) throw this._fail(resp, raw);
+            data = this._parseOrThrow(raw);
+            if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+          } catch (e) {
+            if (state.cancel) break;
+            this.log("agent turn error: " + e); this._renderToolBlock(state, logWrap, { label: "请求失败", outcome: String(e.message || e).slice(0, 80) }); break;
+          } finally { ab.dispose(); }
+          if (state.cancel) break;
+          const parsed = this._parseToolCalls(fmt, data);
+          if (!parsed.calls.length) {
+            if (!nudged && run.keys.length === 0) { nudged = true; this._pushAssistantToolTurn(fmt, messages, parsed); messages.push({ role: "user", content: "请使用工具：先 list_sections，再 read_section，然后 highlight 关键句，最后 finish。" }); continue; }
+            if (parsed.text) { const t = this._el(state.doc, "div", "aireader-tool-thought", parsed.text); logWrap.appendChild(t); }
+            break;
+          }
+          this._pushAssistantToolTurn(fmt, messages, parsed);
+          const results = [];
+          const slots = await this._runToolCalls(state, c, parsed.calls);
+          parsed.calls.forEach((call, i) => {
+            steps++;
+            const r = slots[i];
+            this._appendToolGrouped(state, logWrap, grp, r.render);
+            results.push({ id: call.id, name: call.name, output: r.output });
+            if (r.finish) finished = true;
+          });
+          setHead();
+          this._pushToolResults(fmt, messages, results);
+          setHead();
+          try { state.chatMsgs.scrollTop = state.chatMsgs.scrollHeight; } catch (e) {}
+        }
       }
       state._lastRun = run;
       headline.textContent = (state.cancel ? "已停止 · " : "✓ ") + "本次共标注 " + run.keys.length + " 处";

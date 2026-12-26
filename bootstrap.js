@@ -13,6 +13,10 @@ async function startup({ id, version, rootURI }) {
   Services.scriptloader.loadSubScript(rootURI + "content/aireader.js");
   // Domain modules — each Object.assign(AIReader, …) onto the core above.
   try { Services.scriptloader.loadSubScript(rootURI + "content/net.js"); } catch (e) { Zotero.logError(e); }
+  // Agent Client Protocol (ACP) backend: agent discovery/registry, in-process MCP bridge, and ACP v1 client.
+  try { Services.scriptloader.loadSubScript(rootURI + "content/acp-registry.js"); } catch (e) { Zotero.logError(e); }
+  try { Services.scriptloader.loadSubScript(rootURI + "content/acp-mcp.js"); } catch (e) { Zotero.logError(e); }
+  try { Services.scriptloader.loadSubScript(rootURI + "content/acp.js"); } catch (e) { Zotero.logError(e); }
   // Share/deck generation prompts + the maintained skill core (presets / voices).
   try { Services.scriptloader.loadSubScript(rootURI + "content/prompts.js"); } catch (e) { Zotero.logError(e); }
   // Share generator (article/deck/one-pager) + full-text translate pipeline.

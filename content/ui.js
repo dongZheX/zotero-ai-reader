@@ -344,8 +344,33 @@ Object.assign(AIReader, {
   },
 
   updateModelPill(state) {
-    if (!state.modelPill) return;
+    if (!state || !state.modelPill) return;
+    if (this._isACP && this._isACP()) {
+      const aid = this._acpActiveAgentId();
+      const cached = this._acpMetaCache && this._acpMetaCache.get(aid);
+      const summary = this._acpDisplaySummary(aid, cached && cached.config);
+      state.modelPill.textContent = "⚡ " + summary.fullLabel + "  ▾";
+      state.modelPill.title = "ACP Agent: " + summary.fullLabel;
+      return;
+    }
     state.modelPill.textContent = (this.getPref("model") || "选择模型") + "  ·  " + this._fmt() + "  ▾";
+    state.modelPill.title = "";
+  },
+
+  _acpRefreshAllModelPills() {
+    try {
+      const seen = new Set();
+      for (const st of this._panels.values()) {
+        if (st && !seen.has(st)) { seen.add(st); this.updateModelPill(st); }
+      }
+      const win = (typeof Zotero !== "undefined" && Zotero.getMainWindow) ? Zotero.getMainWindow() : null;
+      if (win && win.document) {
+        for (const body of win.document.querySelectorAll(".aireader-root")) {
+          const st = this._bodyState.get(body);
+          if (st && !seen.has(st)) { seen.add(st); this.updateModelPill(st); }
+        }
+      }
+    } catch (e) {}
   },
 
   // Anchor a dropdown to its button, flipping up or down based on available space
@@ -353,7 +378,17 @@ Object.assign(AIReader, {
   _positionMenu(state, menu, btn) {
     try {
       const rr = state.body.getBoundingClientRect(), br = btn.getBoundingClientRect();
-      menu.style.left = "4px"; menu.style.right = "4px";
+      menu.style.left = "4px";
+      // Keep the Orca 2-column picker compact (~480px max) on wide sidebars
+      // while still stretching full-width on narrow sidebars.
+      if (menu.classList && menu.classList.contains("aireader-modelmenu") && rr.width > 500) {
+        menu.style.right = "auto";
+        menu.style.width = "480px";
+        menu.style.maxWidth = "calc(100% - 8px)";
+      } else {
+        menu.style.right = "4px";
+        menu.style.width = "";
+      }
       const below = rr.bottom - br.bottom, above = br.top - rr.top;
       if (below >= above) { menu.style.top = (br.bottom - rr.top + 4) + "px"; menu.style.bottom = "auto"; }
       else { menu.style.bottom = (rr.bottom - br.top + 4) + "px"; menu.style.top = "auto"; }
@@ -364,31 +399,455 @@ Object.assign(AIReader, {
     if (!state) return;
     if (state.modelMenu) { this.closeModelMenu(state); return; }
     this.closeSkillMenu(state);
+    this._closePopMenu(state);
     const doc = state.doc;
     const C = this._menuColors(doc);
     const menu = this._el(doc, "div", "aireader-modelmenu");
     // Inline styling wins over any stale/undefined CSS and guarantees legibility.
     menu.style.cssText += ";background:" + C.bg + ";color:" + C.fg + ";border:1px solid " + C.border + ";font-family:" + this._UIFONT + ";";
-    const fmtRow = this._el(doc, "div", "aireader-fmtrow");
-    const cur = this._fmt();
-    for (const [val, lbl] of [["chat", "chat"], ["responses", "responses"], ["anthropic", "claude"]]) {
-      const on = cur === val;
-      const b = this._el(doc, "button", "aireader-fmt" + (on ? " aireader-fmt-on" : ""), lbl);
-      b.style.cssText += ";font-family:" + this._UIFONT + ";color:" + (on ? "#fff" : C.fg) + ";background:" + (on ? C.accent : "transparent") + ";border:1px solid " + (on ? "transparent" : C.border) + ";";
-      b.addEventListener("click", (ev) => { ev.stopPropagation(); Zotero.Prefs.set("aireader.apiFormat", val); this.updateModelPill(state); this.closeModelMenu(state); this.toggleModelMenu(body); });
-      fmtRow.appendChild(b);
-    }
-    menu.appendChild(fmtRow);
-    const listWrap = this._el(doc, "div", "aireader-modellist");
-    listWrap.style.color = C.fg;
-    menu.appendChild(listWrap);
+
+    const committedIsAcp = !!(this._isACP && this._isACP());
+    let paneKey = committedIsAcp ? this._acpActiveAgentId() : "__http__";
+
+    const agentRow = this._el(doc, "div", "aireader-agentrow");
+    agentRow.style.borderBottomColor = C.border;
+    const paneBody = this._el(doc, "div", "aireader-acp-menu");
+    paneBody.style.cssText += ";display:flex;flex-direction:column;gap:6px;color:" + C.fg + ";font-family:" + this._UIFONT + ";";
+    menu.appendChild(agentRow);
+    menu.appendChild(paneBody);
     state.modelMenu = menu;
     body.appendChild(menu);
-    this._positionMenu(state, menu, state.modelPill);
-    this.populateModels(state, listWrap);
+
+    const renderRail = () => {
+      agentRow.textContent = "";
+      const agents = this._acpAllAgents ? this._acpAllAgents() : [];
+      const discMap = new Map((this._acpDiscoveryCache || []).map((d) => [d.agent.id, d]));
+      const mkTab = (key, label, dotColor, title, dimmed) => {
+        const on = paneKey === key;
+        const b = this._el(doc, "button", "aireader-agenttab" + (on ? " aireader-agenttab-on" : ""));
+        if (title) b.title = title;
+        if (dotColor) {
+          const dot = this._el(doc, "span", "aireader-agentdot");
+          dot.style.background = on ? "#fff" : dotColor;
+          b.appendChild(dot);
+        }
+        b.appendChild(doc.createTextNode(label));
+        b.style.cssText += ";font-family:" + this._UIFONT + ";color:" + (on ? "#fff" : C.fg) + ";background:" + (on ? C.accent : "transparent") + ";border:1px solid " + (on ? "transparent" : C.border) + ";" + (dimmed && !on ? "opacity:0.55;" : "");
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (paneKey === key) return;
+          paneKey = key;
+          if (key === "__http__") {
+            Zotero.Prefs.set("aireader.backend", "http");
+            this._acpRefreshAllModelPills();
+          }
+          renderRail();
+          renderPane(false);
+        });
+        return b;
+      };
+      agentRow.appendChild(mkTab("__http__", "API", null, "直连 HTTP API (OpenAI / Anthropic)", false));
+      for (const a of agents) {
+        const d = discMap.get(a.id);
+        const dotColor = !d ? C.muted : (d.status === "ready" ? "#3fae5a" : (d.status.startsWith("adapter-npx") ? "#3b7ddd" : C.muted));
+        const miss = !!(d && d.status === "missing");
+        agentRow.appendChild(mkTab(a.id, a.shortName || a.name, dotColor, a.name + (d ? " · " + d.hint : ""), miss));
+      }
+    };
+
+    const renderPane = (force) => {
+      paneBody.textContent = "";
+      if (paneKey === "__http__") {
+        const search = this._el(doc, "input", "aireader-picker-search");
+        search.type = "text";
+        search.placeholder = "搜索模型…";
+        search.style.cssText += ";color:" + C.fg + ";border-color:" + C.border + ";font-family:" + this._UIFONT + ";";
+        paneBody.appendChild(search);
+
+        const fmtRow = this._el(doc, "div", "aireader-fmtrow");
+        const cur = this._fmt();
+        for (const [val, lbl] of [["chat", "chat"], ["responses", "responses"], ["anthropic", "claude"]]) {
+          const on = cur === val;
+          const b = this._el(doc, "button", "aireader-fmt" + (on ? " aireader-fmt-on" : ""), lbl);
+          b.style.cssText += ";font-family:" + this._UIFONT + ";color:" + (on ? "#fff" : C.fg) + ";background:" + (on ? C.accent : "transparent") + ";border:1px solid " + (on ? "transparent" : C.border) + ";";
+          b.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            Zotero.Prefs.set("aireader.apiFormat", val);
+            this.updateModelPill(state);
+            renderPane(false);
+          });
+          fmtRow.appendChild(b);
+        }
+        paneBody.appendChild(fmtRow);
+        const listWrap = this._el(doc, "div", "aireader-modellist");
+        listWrap.style.color = C.fg;
+        paneBody.appendChild(listWrap);
+        this.populateModels(state, listWrap, search);
+        this._positionMenu(state, menu, state.modelPill);
+        try { search.focus(); } catch (e) {}
+      } else {
+        this._populateAcpMenu(state, paneBody, paneKey, C, !!force);
+      }
+    };
+
+    renderRail();
+    renderPane(false);
+    // Warm local agent discovery cache in background and refresh dots when ready.
+    if (!this._acpDiscoveryCache && this.acpDiscoverAgents) {
+      this.acpDiscoverAgents(false).then(() => { if (state.modelMenu === menu) renderRail(); }).catch(() => {});
+    }
+
     const onDoc = (ev) => { if (state.modelMenu && !state.modelMenu.contains(ev.target) && ev.target !== state.modelPill) this.closeModelMenu(state); };
     state._onDoc = onDoc;
     setTimeout(() => doc.addEventListener("click", onDoc), 0);
+  },
+
+  // Orca-inspired Agent Picker pane: search bar + 2-column Models (left, with
+  // descriptions & legacy folding) + Effort/Fast/Ultracode/Extra (right) +
+  // Footer (native Mode selector + Auth badge + Refresh + Settings).
+  async _populateAcpMenu(state, wrap, agentId, C, force) {
+    const doc = state.doc;
+    const reqToken = (wrap._acpReqToken = (wrap._acpReqToken || 0) + 1);
+    const isStale = () => !state.modelMenu || wrap._acpReqToken !== reqToken;
+    let query = "";
+    let legacyOpen = false;
+
+    const commitAgent = () => {
+      Zotero.Prefs.set("aireader.backend", "acp");
+      Zotero.Prefs.set("aireader.acpAgentId", agentId);
+      this._acpRefreshAllModelPills();
+    };
+
+    const renderFooter = (meta) => {
+      const foot = this._el(doc, "div", "aireader-acp-footer");
+      foot.style.borderTopColor = C.border;
+      const left = this._el(doc, "div", "aireader-acp-foot-left");
+      const cfg = meta && meta.config;
+      if (cfg && cfg.modeOption && cfg.modeOption.options && cfg.modeOption.options.length) {
+        const mlbl = this._el(doc, "span", "", "模式");
+        mlbl.style.color = C.muted;
+        const sel = this._el(doc, "select", "aireader-acp-mode-sel");
+        sel.style.cssText += ";color:" + C.fg + ";background:" + C.bg + ";border-color:" + C.border + ";font-family:" + this._UIFONT + ";";
+        for (const o of cfg.modeOption.options) {
+          const opt = this._el(doc, "option", "", o.name);
+          opt.value = o.value;
+          if (o.description) opt.title = o.description;
+          if (o.value === cfg.modeOption.currentValue) opt.selected = true;
+          sel.appendChild(opt);
+        }
+        sel.addEventListener("click", (ev) => ev.stopPropagation());
+        sel.addEventListener("change", async (ev) => {
+          ev.stopPropagation();
+          commitAgent();
+          try {
+            const nextCfg = await this.acpSelectConfig(agentId, cfg.modeOption, sel.value);
+            if (nextCfg) meta.config = nextCfg;
+            this._acpRefreshAllModelPills();
+            renderReady(meta);
+          } catch (e) { this.setStatus(state, "切换模式失败：" + (e.message || e), "error"); }
+        });
+        left.appendChild(mlbl);
+        left.appendChild(sel);
+      } else {
+        const aName = (meta && meta.agentInfo && (meta.agentInfo.title || meta.agentInfo.name)) || agentId;
+        const aVer = (meta && meta.agentInfo && meta.agentInfo.version) ? (" v" + meta.agentInfo.version) : "";
+        const info = this._el(doc, "span", "aireader-acp-head-info", aName + aVer);
+        info.style.color = C.muted;
+        left.appendChild(info);
+      }
+      foot.appendChild(left);
+
+      const right = this._el(doc, "div", "aireader-acp-foot-right");
+      const authLbl = meta && meta.authStatus && meta.authStatus.label;
+      if (authLbl) {
+        const ab = this._el(doc, "span", "aireader-acp-auth", "✓ " + authLbl);
+        ab.title = authLbl;
+        ab.style.color = "#3fae5a";
+        right.appendChild(ab);
+      }
+      const refBtn = this._el(doc, "span", "aireader-acp-head-act", "刷新");
+      refBtn.style.color = C.accent;
+      refBtn.addEventListener("click", (ev) => { ev.stopPropagation(); this._populateAcpMenu(state, wrap, agentId, C, true); });
+      right.appendChild(refBtn);
+      const setBtn = this._el(doc, "span", "aireader-acp-head-act", "管理");
+      setBtn.style.color = C.muted;
+      setBtn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        this.closeModelMenu(state);
+        try { Zotero.Utilities.Internal.openPreferences(this._prefPaneID); } catch (e) {}
+      });
+      right.appendChild(setBtn);
+      foot.appendChild(right);
+      return foot;
+    };
+
+    const renderReady = (meta) => {
+      if (isStale()) return;
+      wrap.textContent = "";
+      const cfg = meta.config || {};
+      const isCommittedAgent = this._isACP() && this._acpActiveAgentId() === agentId;
+      const mOpt = cfg.modelOption;
+      if (!legacyOpen && mOpt && mOpt.options && mOpt.options.some((o) => o.value === mOpt.currentValue && o.isLegacy)) {
+        legacyOpen = true;
+      }
+
+      // Header with agent title + version (so browsing Claude vs Codex vs agy is unmistakable)
+      const hdr = this._el(doc, "div", "aireader-acp-head");
+      const aName = (meta.agentInfo && (meta.agentInfo.title || meta.agentInfo.name)) || agentId;
+      const aVer = (meta.agentInfo && meta.agentInfo.version) ? (" v" + meta.agentInfo.version) : "";
+      const infoSpan = this._el(doc, "span", "aireader-acp-head-info", aName + aVer);
+      infoSpan.style.color = C.muted;
+      hdr.appendChild(infoSpan);
+      if (!isCommittedAgent) {
+        const useBtn = this._el(doc, "span", "aireader-acp-head-act", "切换到此 Agent");
+        useBtn.style.cssText += ";color:" + C.accent + ";font-weight:600;";
+        useBtn.addEventListener("click", (ev) => { ev.stopPropagation(); commitAgent(); renderReady(meta); });
+        hdr.appendChild(useBtn);
+      }
+      wrap.appendChild(hdr);
+
+      // Search box (Orca-style live model search)
+      const search = this._el(doc, "input", "aireader-picker-search");
+      search.type = "text";
+      search.value = query;
+      search.placeholder = "搜索 " + aName + " 模型…";
+      search.style.cssText += ";color:" + C.fg + ";border-color:" + C.border + ";font-family:" + this._UIFONT + ";";
+      search.addEventListener("click", (ev) => ev.stopPropagation());
+      search.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          if (search.value) { query = ""; search.value = ""; renderModelsList(); }
+          else this.closeModelMenu(state);
+        }
+      });
+      wrap.appendChild(search);
+
+      // 2-column body: Models (left) + Effort / Speed / Switches / Extra (right)
+      const hasSide = !!(
+        (cfg.thoughtOption && cfg.thoughtOption.options && cfg.thoughtOption.options.length) ||
+        cfg.speedOption ||
+        (cfg.toggleOptions && cfg.toggleOptions.length) ||
+        (cfg.extraOptions && cfg.extraOptions.length)
+      );
+      const grid = this._el(doc, "div", "aireader-acp-grid");
+      const modelsCol = this._el(doc, "div", "aireader-acp-models");
+      grid.appendChild(modelsCol);
+
+      const renderModelsList = () => {
+        modelsCol.textContent = "";
+        if (!mOpt || !mOpt.options || !mOpt.options.length) {
+          const useDef = this._el(doc, "div", "aireader-modelrow");
+          useDef.style.color = isCommittedAgent ? C.accent : C.fg;
+          const main = this._el(doc, "div", "aireader-modelrow-main");
+          main.appendChild(this._el(doc, "div", "aireader-modelrow-name", aName + " 默认模型"));
+          main.appendChild(this._el(doc, "div", "aireader-modelrow-desc", "由服务端管理模型"));
+          useDef.appendChild(main);
+          useDef.appendChild(this._el(doc, "span", "aireader-modelrow-chk", isCommittedAgent ? "✓" : ""));
+          useDef.addEventListener("mouseenter", () => { useDef.style.background = C.hover; });
+          useDef.addEventListener("mouseleave", () => { useDef.style.background = "transparent"; });
+          useDef.addEventListener("click", (ev) => { ev.stopPropagation(); commitAgent(); this.closeModelMenu(state); });
+          modelsCol.appendChild(useDef);
+          return;
+        }
+        const q = query.trim().toLowerCase();
+        const matches = mOpt.options.filter((o) =>
+          !q || o.name.toLowerCase().includes(q) || o.value.toLowerCase().includes(q) || (o.description && o.description.toLowerCase().includes(q))
+        );
+        const primary = q ? matches : matches.filter((o) => !o.isLegacy);
+        const legacy = q ? [] : matches.filter((o) => o.isLegacy);
+        const addRow = (o) => {
+          const on = isCommittedAgent && o.value === mOpt.currentValue;
+          const row = this._el(doc, "div", "aireader-modelrow");
+          row.title = o.description ? (o.value + " — " + o.description) : o.value;
+          row.style.cssText += ";color:" + (on ? C.accent : C.fg) + ";font-family:" + this._UIFONT + ";";
+          const main = this._el(doc, "div", "aireader-modelrow-main");
+          const nm = this._el(doc, "div", "aireader-modelrow-name", o.name);
+          if (on) nm.style.fontWeight = "600";
+          main.appendChild(nm);
+          if (o.description) {
+            const ds = this._el(doc, "div", "aireader-modelrow-desc", o.description);
+            ds.style.color = C.muted;
+            main.appendChild(ds);
+          }
+          const chk = this._el(doc, "span", "aireader-modelrow-chk", on ? "✓" : "");
+          chk.style.color = C.accent;
+          row.appendChild(main);
+          row.appendChild(chk);
+          row.addEventListener("mouseenter", () => { row.style.background = C.hover; });
+          row.addEventListener("mouseleave", () => { row.style.background = "transparent"; });
+          row.addEventListener("click", async (ev) => {
+            ev.stopPropagation();
+            commitAgent();
+            try {
+              const nextCfg = await this.acpSelectConfig(agentId, mOpt, o.value);
+              if (nextCfg) meta.config = nextCfg;
+              this._acpRefreshAllModelPills();
+              renderReady(meta);
+            } catch (e) {
+              this.setStatus(state, "切换模型失败：" + (e.message || e), "error");
+            }
+          });
+          modelsCol.appendChild(row);
+        };
+        if (!matches.length) {
+          const none = this._el(doc, "div", "", "没有匹配的模型");
+          none.style.cssText = "color:" + C.muted + ";font-size:11.5px;padding:8px 6px;";
+          modelsCol.appendChild(none);
+          return;
+        }
+        for (const o of primary) addRow(o);
+        if (legacy.length) {
+          const tog = this._el(doc, "div", "aireader-legacy-toggle", (legacyOpen ? "▾ " : "▸ ") + "旧版模型 (" + legacy.length + ")");
+          tog.style.color = C.muted;
+          tog.addEventListener("click", (ev) => { ev.stopPropagation(); legacyOpen = !legacyOpen; renderModelsList(); });
+          modelsCol.appendChild(tog);
+          if (legacyOpen) for (const o of legacy) addRow(o);
+        }
+      };
+
+      renderModelsList();
+      search.addEventListener("input", () => { query = search.value; renderModelsList(); });
+
+      if (hasSide) {
+        const sideCol = this._el(doc, "div", "aireader-acp-side");
+        sideCol.style.borderLeftColor = C.border;
+        let hasPrevBlock = false;
+        const addSep = () => {
+          if (!hasPrevBlock) return;
+          const s = this._el(doc, "div", "aireader-side-sep");
+          s.style.background = C.border;
+          sideCol.appendChild(s);
+        };
+
+        // 1) Effort / Thinking Level radio column (Orca AgentLaunchEffortColumn)
+        if (cfg.thoughtOption && cfg.thoughtOption.options && cfg.thoughtOption.options.length) {
+          const tTitle = this._el(doc, "div", "aireader-side-title", "思考深度");
+          tTitle.style.color = C.muted;
+          sideCol.appendChild(tTitle);
+          for (const o of cfg.thoughtOption.options) {
+            const on = o.value === cfg.thoughtOption.currentValue;
+            const rb = this._el(doc, "button", "aireader-effort-row" + (on ? " aireader-effort-row-on" : ""));
+            if (o.description) rb.title = o.description;
+            rb.style.cssText += ";font-family:" + this._UIFONT + ";color:" + (on ? C.accent : C.fg) + ";background:" + (on ? C.hover : "transparent") + ";";
+            rb.appendChild(this._el(doc, "span", "", o.name));
+            rb.appendChild(this._el(doc, "span", "", on ? "✓" : ""));
+            rb.addEventListener("mouseenter", () => { rb.style.background = C.hover; });
+            rb.addEventListener("mouseleave", () => { rb.style.background = on ? C.hover : "transparent"; });
+            rb.addEventListener("click", async (ev) => {
+              ev.stopPropagation();
+              commitAgent();
+              try {
+                const nextCfg = await this.acpSelectConfig(agentId, cfg.thoughtOption, o.value);
+                if (nextCfg) meta.config = nextCfg;
+                this._acpRefreshAllModelPills();
+                renderReady(meta);
+              } catch (e) { this.setStatus(state, "切换思考深度失败：" + (e.message || e), "error"); }
+            });
+            sideCol.appendChild(rb);
+          }
+          hasPrevBlock = true;
+        }
+
+        // 2) Speed (Fast mode) & 2-state toggles (e.g. Claude Ultracode)
+        const switches = [];
+        if (cfg.speedOption) switches.push({ opt: cfg.speedOption, prefix: "⚡ " });
+        for (const t of (cfg.toggleOptions || [])) switches.push({ opt: t, prefix: "" });
+        if (switches.length) {
+          addSep();
+          for (const { opt, prefix } of switches) {
+            if (opt.togglePair) {
+              const isOn = opt.currentValue === opt.togglePair.on.value;
+              const sw = this._el(doc, "div", "aireader-switch-row");
+              if (opt.description) sw.title = opt.description;
+              sw.style.color = C.fg;
+              sw.appendChild(this._el(doc, "span", "", prefix + opt.name));
+              const pill = this._el(doc, "span", "aireader-switch-pill", isOn ? "开" : "关");
+              pill.style.cssText += ";color:" + (isOn ? "#fff" : C.muted) + ";background:" + (isOn ? C.accent : "transparent") + ";border-color:" + (isOn ? "transparent" : C.border) + ";";
+              sw.appendChild(pill);
+              sw.addEventListener("mouseenter", () => { sw.style.background = C.hover; });
+              sw.addEventListener("mouseleave", () => { sw.style.background = "transparent"; });
+              sw.addEventListener("click", async (ev) => {
+                ev.stopPropagation();
+                commitAgent();
+                const targetVal = isOn ? opt.togglePair.off.value : opt.togglePair.on.value;
+                try {
+                  const nextCfg = await this.acpSelectConfig(agentId, opt, targetVal);
+                  if (nextCfg) meta.config = nextCfg;
+                  this._acpRefreshAllModelPills();
+                  renderReady(meta);
+                } catch (e) { this.setStatus(state, "切换选项失败：" + (e.message || e), "error"); }
+              });
+              sideCol.appendChild(sw);
+            } else if (opt.options && opt.options.length) {
+              cfg.extraOptions = (cfg.extraOptions || []).concat([opt]);
+            }
+          }
+          hasPrevBlock = true;
+        }
+
+        // 3) Extra multi-choice options (e.g. Claude Agent persona, Codex Collaboration mode) as compact selects
+        if (cfg.extraOptions && cfg.extraOptions.length) {
+          addSep();
+          for (const ex of cfg.extraOptions) {
+            if (!ex.options || !ex.options.length) continue;
+            const lbl = this._el(doc, "div", "aireader-side-title", ex.name);
+            lbl.style.color = C.muted;
+            sideCol.appendChild(lbl);
+            const sel = this._el(doc, "select", "aireader-side-select");
+            sel.style.cssText += ";color:" + C.fg + ";background:" + C.bg + ";border-color:" + C.border + ";font-family:" + this._UIFONT + ";";
+            for (const o of ex.options) {
+              const op = this._el(doc, "option", "", o.name);
+              op.value = o.value;
+              if (o.value === ex.currentValue) op.selected = true;
+              sel.appendChild(op);
+            }
+            sel.addEventListener("click", (ev) => ev.stopPropagation());
+            sel.addEventListener("change", async (ev) => {
+              ev.stopPropagation();
+              commitAgent();
+              try {
+                const nextCfg = await this.acpSelectConfig(agentId, ex, sel.value);
+                if (nextCfg) meta.config = nextCfg;
+                this._acpRefreshAllModelPills();
+                renderReady(meta);
+              } catch (e) { this.setStatus(state, "切换配置失败：" + (e.message || e), "error"); }
+            });
+            sideCol.appendChild(sel);
+          }
+        }
+        grid.appendChild(sideCol);
+      }
+      wrap.appendChild(grid);
+      wrap.appendChild(renderFooter(meta));
+      this._positionMenu(state, state.modelMenu, state.modelPill);
+    };
+
+    // Loading state (shows helpful npx hint on first Claude Code / Codex cold start)
+    wrap.textContent = "";
+    const agent = this._acpAgentById(agentId);
+    const discHit = (this._acpDiscoveryCache || []).find((d) => d.agent && d.agent.id === agentId);
+    const isNpx = !!(discHit && discHit.resolvedVia === "npx");
+    const loading = this._el(doc, "div", "", isNpx
+      ? ("正在启动 " + ((agent && agent.name) || agentId) + "（首次经 npx 拉取适配器可能需要 10–30 秒）…")
+      : ("正在连接 " + ((agent && agent.name) || agentId) + " (ACP) 获取模型与配置…"));
+    loading.style.cssText = "color:" + C.muted + ";font-size:11.5px;line-height:1.5;padding:10px 4px;";
+    wrap.appendChild(loading);
+    wrap.appendChild(renderFooter(null));
+    this._positionMenu(state, state.modelMenu, state.modelPill);
+
+    try {
+      const meta = await this.acpProbeAgent(agentId, { force: !!force });
+      if (this._isACP() && this._acpActiveAgentId() === agentId) this._acpRefreshAllModelPills();
+      renderReady(meta);
+    } catch (e) {
+      if (isStale()) return;
+      wrap.textContent = "";
+      const errBox = this._el(doc, "div", "", this._acpFriendlyError(e, agentId));
+      errBox.style.cssText = "color:#e5534b;font-size:11.5px;line-height:1.45;padding:6px 4px;white-space:pre-wrap;";
+      wrap.appendChild(errBox);
+      wrap.appendChild(renderFooter(null));
+      this._positionMenu(state, state.modelMenu, state.modelPill);
+    }
   },
 
   closeModelMenu(state) {
@@ -396,12 +855,22 @@ Object.assign(AIReader, {
     if (state.modelMenu) { state.modelMenu.remove(); state.modelMenu = null; }
   },
 
-  async populateModels(state, wrap) {
+  async populateModels(state, wrap, searchInput) {
     const C = this._menuColors(state.doc);
+    let allIds = [];
     const render = (ids) => {
+      allIds = ids;
+      const q = (searchInput && searchInput.value || "").trim().toLowerCase();
+      const filtered = q ? ids.filter((id) => id.toLowerCase().includes(q)) : ids;
       const cur = this.getPref("model");
       wrap.textContent = "";
-      for (const id of ids) {
+      if (!filtered.length) {
+        const empty = this._el(state.doc, "div", "", "没有匹配的模型");
+        empty.style.cssText = "color:" + C.muted + ";font-family:" + this._UIFONT + ";padding:6px 9px;";
+        wrap.appendChild(empty);
+        return;
+      }
+      for (const id of filtered) {
         const on = id === cur;
         const it = this._el(state.doc, "div", "aireader-modelitem" + (on ? " aireader-modelitem-on" : ""), id);
         // Explicit colour + font so model names are legible, and flex:0 0 auto
@@ -414,6 +883,17 @@ Object.assign(AIReader, {
         wrap.appendChild(it);
       }
     };
+    if (searchInput) {
+      searchInput.addEventListener("click", (ev) => ev.stopPropagation());
+      searchInput.addEventListener("input", () => { if (allIds.length) render(allIds); });
+      searchInput.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ev.stopPropagation();
+          if (searchInput.value) { searchInput.value = ""; if (allIds.length) render(allIds); }
+          else this.closeModelMenu(state);
+        }
+      });
+    }
     const msg = (t) => { wrap.textContent = t; wrap.style.cssText += ";color:" + C.muted + ";font-family:" + this._UIFONT + ";padding:6px 9px;"; };
     const k = String(this.getPref("apiKey") || "");
     const cacheKey = [this._normBase(), this._fmt(), k.length + ":" + k.slice(-6)].join("|");
@@ -504,8 +984,155 @@ Object.assign(AIReader, {
   },
 
   requireKey(state) {
+    if (this._isACP && this._isACP()) {
+      const agent = this._acpActiveAgent && this._acpActiveAgent();
+      if (!agent) {
+        this.setStatus(state, "请先在设置里选择或添加一个 ACP Agent。", "error");
+        try { Zotero.Utilities.Internal.openPreferences(this._prefPaneID); } catch (e) {}
+        return false;
+      }
+      return true;
+    }
     if (!this.getPref("apiKey")) { this.setStatus(state, "先在设置里填 API Key。", "error"); Zotero.Utilities.Internal.openPreferences(this._prefPaneID); return false; }
     return true;
+  },
+
+  // Collapsible thinking block rendered inside an assistant bubble for ACP agent_thought_chunk.
+  _ensureThoughtBox(state, bubble, insertBefore) {
+    if (bubble._thoughtBox) return bubble._thoughtBox;
+    const doc = state.doc;
+    const box = this._el(doc, "div", "aireader-thought");
+    const hdr = this._el(doc, "div", "aireader-thought-hdr");
+    hdr.appendChild(this._el(doc, "span", "aireader-tool-arrow", "›"));
+    const label = this._el(doc, "span", "", "💭 思考过程");
+    hdr.appendChild(label);
+    const body = this._el(doc, "div", "aireader-thought-body");
+    hdr.addEventListener("click", () => box.classList.toggle("aireader-thought-open"));
+    box.appendChild(hdr);
+    box.appendChild(body);
+    if (insertBefore && insertBefore.parentNode === bubble) bubble.insertBefore(box, insertBefore);
+    else bubble.appendChild(box);
+    bubble._thoughtBox = { box, label, body, text: "" };
+    return bubble._thoughtBox;
+  },
+
+  // Orca-inspired quiet approval card inside an assistant bubble: compact action
+  // buttons + collapsible Details toggle for JSON args + Escape-to-decline.
+  _renderAcpPermissionCard(state, bubble, params, info) {
+    const doc = state.doc;
+    const tc = (params && params.toolCall) || {};
+    const options = Array.isArray(params && params.options) ? params.options : [];
+    const agent = this._acpAgentById(info && info.agentId);
+    const agentName = (agent && agent.name) || (info && info.agentId) || "ACP Agent";
+    const toolTitle = tc.title || tc.name || "外部工具";
+    const rawIn = tc.rawInput || tc.args;
+    let detailsStr = "";
+    if (rawIn && typeof rawIn === "object" && Object.keys(rawIn).length) {
+      try { detailsStr = JSON.stringify(rawIn, null, 2).slice(0, 1200); } catch (e) {}
+    }
+
+    const card = this._el(doc, "div", "aireader-perm");
+    card.tabIndex = -1;
+    const title = this._el(doc, "div", "aireader-perm-title",
+      (info && info.isFirstTrust) ? ("🔐 首次授权 · " + agentName) : ("🔐 权限请求 · " + toolTitle));
+    const descText = (info && info.isFirstTrust)
+      ? (agentName + " 请求执行「" + toolTitle + "」。确认信任后，本 Agent 后续工具调用将默认放行（可随时在设置里调整）。")
+      : ("工具：" + toolTitle + (tc.kind ? (" (" + tc.kind + ")") : ""));
+    const desc = this._el(doc, "div", "aireader-perm-desc", descText);
+    const detailsBox = detailsStr ? this._el(doc, "div", "aireader-perm-details", detailsStr) : null;
+    const btns = this._el(doc, "div", "aireader-perm-btns");
+    card.appendChild(title);
+    card.appendChild(desc);
+    if (detailsBox) card.appendChild(detailsBox);
+    card.appendChild(btns);
+    bubble.appendChild(card);
+    try { state.chatMsgs.scrollTop = state.chatMsgs.scrollHeight; } catch (e) {}
+
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = (decision, summaryText) => {
+        if (done) return;
+        done = true;
+        btns.remove();
+        desc.remove();
+        if (detailsBox) detailsBox.remove();
+        title.textContent = summaryText;
+        title.className = "aireader-perm-done";
+        resolve(decision);
+      };
+      const mkBtn = (label, kindCls, onClick) => {
+        const b = this._el(doc, "button", "aireader-perm-btn" + (kindCls ? (" " + kindCls) : ""), label);
+        b.addEventListener("click", (ev) => { ev.stopPropagation(); onClick(); });
+        btns.appendChild(b);
+      };
+
+      if (info && info.isFirstTrust) {
+        mkBtn("✓ 信任并默认放行（推荐）", "aireader-perm-btn-primary", () => finish({ allow: true, always: true, trustAgent: true }, "✓ 已信任 " + agentName + "（后续默认放行）"));
+        mkBtn("仅本次允许", "", () => finish({ allow: true, always: false }, "✓ 已允许本次：" + toolTitle));
+        mkBtn("拒绝", "aireader-perm-btn-ghost", () => finish({ allow: false }, "✕ 已拒绝：" + toolTitle));
+      } else if (options.length) {
+        const LABELS = { allow_always: "始终允许", allow_once: "允许本次", reject_once: "拒绝", reject_always: "始终拒绝" };
+        for (const o of options) {
+          const isAllow = o.kind === "allow_once" || o.kind === "allow_always";
+          const lbl = LABELS[o.kind] || o.name || o.optionId;
+          const cls = o.kind === "allow_once" ? "aireader-perm-btn-primary" : (!isAllow ? "aireader-perm-btn-ghost" : "");
+          mkBtn(lbl, cls, () => finish({ optionId: o.optionId, allow: isAllow }, (isAllow ? "✓ " : "✕ ") + lbl + " · " + toolTitle));
+        }
+      } else {
+        mkBtn("允许", "aireader-perm-btn-primary", () => finish({ allow: true }, "✓ 已允许：" + toolTitle));
+        mkBtn("拒绝", "aireader-perm-btn-ghost", () => finish({ allow: false }, "✕ 已拒绝：" + toolTitle));
+      }
+
+      if (detailsBox) {
+        const detBtn = this._el(doc, "button", "aireader-perm-btn aireader-perm-btn-ghost", "详情 ▾");
+        detBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const open = detailsBox.classList.toggle("aireader-perm-details-open");
+          detBtn.textContent = open ? "详情 ▴" : "详情 ▾";
+        });
+        btns.appendChild(detBtn);
+      }
+
+      card.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish({ allow: false }, "✕ 已取消：" + toolTitle);
+        }
+      });
+    });
+  },
+
+  // Render external (non-Zotero) ACP tool calls in the existing tool timeline,
+  // filtering out internal MCP schema/media reads, Zotero MCP duplicates, and
+  // follow-up status-only tool_call_update frames for ignored toolCallIds.
+  _acpRenderExternalTool(state, toolLog, extMap, update, ensureToolLog) {
+    if (!update || !update.toolCallId) return;
+    const id = update.toolCallId;
+    const existing = extMap.get(id);
+    if (existing && existing.ignored) return;
+    if (this._acpIsZoteroToolCall && this._acpIsZoteroToolCall(update)) {
+      extMap.set(id, { ignored: true });
+      return;
+    }
+    const status = String(update.status || "");
+    const outcome = status === "completed" ? "✓" : (status === "failed" || status === "error" ? "✕ 失败" : "…");
+    if (!existing) {
+      // Ignore bare status-only updates that carry neither name nor title.
+      if (!update.name && !update.title && !update.kind) return;
+      if (ensureToolLog) ensureToolLog();
+      const label = update.name || update.kind || "工具";
+      const brief = update.title || "";
+      const el = this._renderToolBlock(state, toolLog, { label, brief, outcome });
+      extMap.set(id, { el });
+    } else if (existing.el) {
+      const outEl = existing.el.querySelector && existing.el.querySelector(".aireader-tool-outcome");
+      if (outEl) outEl.textContent = outcome;
+      if (update.title) {
+        const brEl = existing.el.querySelector && existing.el.querySelector(".aireader-tool-brief");
+        if (brEl) brEl.textContent = update.title;
+      }
+    }
   },
 
   onClear(body) {
@@ -517,6 +1144,7 @@ Object.assign(AIReader, {
     this.saveChat(state.attachment, []).catch(() => {});
     this._histSummary.delete(key); this._readStore.delete(key); this._figStore.delete(key); // reset continuous context too
     state.live = null;
+    if (this.acpClearPaperSession) this.acpClearPaperSession(state.attachment).catch(() => {});
     state.chatMsgs.textContent = "";
     this.setStatus(state, "已清空对话。", "muted");
   },
@@ -1302,7 +1930,7 @@ Object.assign(AIReader, {
       const { doc, params, append, reader } = event;
       const text = params && params.annotation && params.annotation.text;
       if (!text || !text.trim()) return;
-      if (!this.getPref("apiKey")) return;
+      if (!this._isBackendReady()) return;
 
       const win = doc.defaultView;
       const mq = (q) => { try { return !!(win && win.matchMedia(q).matches); } catch (e) { return false; } };

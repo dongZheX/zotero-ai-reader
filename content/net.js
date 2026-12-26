@@ -264,6 +264,15 @@ Object.assign(AIReader, {
   // Streamed turn that returns both the streamed text and any tool calls.
   async _streamAnswer(messages, tools, onDelta, shouldStop, meta) {
     meta = meta || {};
+    if (this._isACP && this._isACP()) {
+      const res = await this.acpRunOneShot(messages, {
+        light: true,
+        onDelta: onDelta || (() => {}),
+        shouldStop: shouldStop || (() => false),
+        meta,
+      });
+      return { text: (res && res.text) || "", calls: [], reasoning: [] };
+    }
     const fmt = this._fmt();
     const ab = this._abortGuard(shouldStop); // Stop button aborts the fetch/stream even mid-connection
     try {
@@ -375,6 +384,12 @@ Object.assign(AIReader, {
   // text appended, so a wrong Base URL / format / key is diagnosable at a glance
   // instead of a bare "Error: HTTP 401 …").
   _friendlyError(e) {
+    if (this._isACP && this._isACP() && this._acpFriendlyError) {
+      const raw0 = (e && e.message) ? String(e.message) : String(e || "出错了");
+      if (/acp|未在本机找到|agent|auth|unauthenticated|login|subprocess|已退出/i.test(raw0)) {
+        return this._acpFriendlyError(e);
+      }
+    }
     const raw = (e && e.message) ? String(e.message) : String(e || "出错了");
     const m = raw.toLowerCase();
     if (/base url 未设置|api key 未设置/.test(raw)) return raw; // already clear + actionable
@@ -418,6 +433,209 @@ Object.assign(AIReader, {
       }
     });
   },
+  _proxyInflightUrls: new Map(),
+  _proxyInflightHosts: new Map(),
+  _proxyFilterObj: null,
+  _proxyFilterRegistered: false,
+
+  _getProtocolProxyService() {
+    if (this._acpPpsImpl) return this._acpPpsImpl;
+    try {
+      const cc = (typeof Cc !== "undefined" ? Cc : (typeof Components !== "undefined" ? Components.classes : null));
+      const ci = (typeof Ci !== "undefined" ? Ci : (typeof Components !== "undefined" ? Components.interfaces : null));
+      if (cc && ci && cc["@mozilla.org/network/protocol-proxy-service;1"]) {
+        return cc["@mozilla.org/network/protocol-proxy-service;1"].getService(ci.nsIProtocolProxyService);
+      }
+    } catch (e) {}
+    return null;
+  },
+
+  _buildGeckoProxyInfo(pps, parsed) {
+    if (!pps || !parsed || !parsed.ok) return null;
+    const ci = (typeof Ci !== "undefined" ? Ci : (typeof Components !== "undefined" ? Components.interfaces : null));
+    const dnsFlag = (ci && ci.nsIProxyInfo && ci.nsIProxyInfo.TRANSPARENT_PROXY_RESOLVES_HOST) || 1;
+    const flags = parsed.proxyDNS ? dnsFlag : 0;
+    const timeout = 4294967295;
+    let authHeader = "";
+    if (parsed.username || parsed.password) {
+      const rawAuth = (parsed.username || "") + ":" + (parsed.password || "");
+      try {
+        const bytes = new TextEncoder().encode(rawAuth);
+        let b64 = "";
+        const winBtoa = (typeof Zotero !== "undefined" && Zotero.getMainWindow && Zotero.getMainWindow() && Zotero.getMainWindow().btoa) || null;
+        const btoaFn = (typeof btoa === "function") ? btoa : (typeof winBtoa === "function" ? winBtoa : null);
+        if (btoaFn) {
+          let bin = "";
+          for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+          b64 = btoaFn(bin);
+        } else {
+          // Pure JS RFC4648 base64 fallback (bootstrap sandbox may lack global btoa).
+          const abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+          for (let i = 0; i < bytes.length; i += 3) {
+            const a = bytes[i], b = i + 1 < bytes.length ? bytes[i + 1] : 0, c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+            const n = (a << 16) | (b << 8) | c;
+            b64 += abc[(n >> 18) & 63] + abc[(n >> 12) & 63]
+              + (i + 1 < bytes.length ? abc[(n >> 6) & 63] : "=")
+              + (i + 2 < bytes.length ? abc[n & 63] : "=");
+          }
+        }
+        if (b64) authHeader = "Basic " + b64;
+      } catch (e) {}
+    }
+    if ((parsed.geckoType === "socks" || parsed.geckoType === "socks4") && typeof pps.newProxyInfoWithAuth === "function") {
+      return pps.newProxyInfoWithAuth(
+        parsed.geckoType,
+        parsed.host,
+        parsed.port,
+        parsed.username || "",
+        parsed.password || "",
+        "",
+        "",
+        flags,
+        timeout,
+        null
+      );
+    }
+    if (typeof pps.newProxyInfo === "function") {
+      return pps.newProxyInfo(
+        parsed.geckoType,
+        parsed.host,
+        parsed.port,
+        authHeader,
+        "",
+        flags,
+        timeout,
+        null
+      );
+    }
+    return null;
+  },
+
+  // Strictly scoped Gecko proxy channel filter: ONLY intercepts channels matching
+  // an active AI Reader fetch (`_withProxyScope`), never touching Zotero sync,
+  // translators, PDF downloads, or loopback 127.0.0.1 MCP traffic.
+  _applyGeckoProxyFilter(channel, defaultProxyInfo, proxyFilter) {
+    try {
+      if (!this._proxyInflightUrls || this._proxyInflightUrls.size === 0) {
+        proxyFilter.onProxyFilterResult(defaultProxyInfo);
+        return;
+      }
+      const uri = (channel && (channel.URI || channel.originalURI)) || null;
+      const origUri = (channel && channel.originalURI) || uri;
+      const spec = (uri && uri.spec) || "";
+      const origSpec = (origUri && origUri.spec) || "";
+      let host = "";
+      try { host = ((uri && uri.host) || (origUri && origUri.host) || "").toLowerCase(); } catch (e) {}
+      const inScope = (spec && this._proxyInflightUrls.has(spec))
+        || (origSpec && this._proxyInflightUrls.has(origSpec))
+        || (host && this._proxyInflightHosts.has(host));
+      if (!inScope) {
+        proxyFilter.onProxyFilterResult(defaultProxyInfo);
+        return;
+      }
+      const mode = this._acpProxyMode ? this._acpProxyMode() : "auto";
+      if (mode === "auto") {
+        proxyFilter.onProxyFilterResult(defaultProxyInfo);
+        return;
+      }
+      const noProxy = this._acpNoProxyPref ? this._acpNoProxyPref() : "";
+      if (host && this._acpHostMatchesNoProxy && this._acpHostMatchesNoProxy(host, noProxy)) {
+        proxyFilter.onProxyFilterResult(null); // DIRECT for loopback & noProxy hosts
+        return;
+      }
+      if (mode === "direct") {
+        proxyFilter.onProxyFilterResult(null);
+        return;
+      }
+      if (mode === "manual") {
+        const parsed = this._acpParseProxyURL ? this._acpParseProxyURL(this._acpProxyURLPref()) : { ok: false };
+        if (!parsed.ok) {
+          proxyFilter.onProxyFilterResult(defaultProxyInfo);
+          return;
+        }
+        const pps = this._getProtocolProxyService();
+        const info = this._buildGeckoProxyInfo(pps, parsed);
+        proxyFilter.onProxyFilterResult(info || defaultProxyInfo);
+        return;
+      }
+      proxyFilter.onProxyFilterResult(defaultProxyInfo);
+    } catch (e) {
+      try { proxyFilter.onProxyFilterResult(defaultProxyInfo); } catch (e2) {}
+    }
+  },
+
+  _ensureProxyFilter() {
+    if (this._proxyFilterRegistered) return true;
+    const pps = this._getProtocolProxyService();
+    if (!pps || typeof pps.registerChannelFilter !== "function") return false;
+    const self = this;
+    const ci = (typeof Ci !== "undefined" ? Ci : (typeof Components !== "undefined" ? Components.interfaces : null));
+    const filter = {
+      applyFilter(channel, defaultProxyInfo, proxyFilter) {
+        self._applyGeckoProxyFilter(channel, defaultProxyInfo, proxyFilter);
+      },
+    };
+    try {
+      if (typeof ChromeUtils !== "undefined" && typeof ChromeUtils.generateQI === "function" && ci && ci.nsIProtocolProxyChannelFilter) {
+        filter.QueryInterface = ChromeUtils.generateQI([ci.nsIProtocolProxyChannelFilter]);
+      }
+    } catch (e) {}
+    try {
+      pps.registerChannelFilter(filter, 0);
+      this._proxyFilterObj = filter;
+      this._proxyFilterRegistered = true;
+      return true;
+    } catch (e) {
+      this.log("registerChannelFilter: " + e);
+      return false;
+    }
+  },
+
+  _unregisterProxyFilter() {
+    if (!this._proxyFilterRegistered || !this._proxyFilterObj) return;
+    try {
+      const pps = this._getProtocolProxyService();
+      if (pps && typeof pps.unregisterChannelFilter === "function") {
+        pps.unregisterChannelFilter(this._proxyFilterObj);
+      }
+    } catch (e) { this.log("unregisterChannelFilter: " + e); }
+    this._proxyFilterRegistered = false;
+    this._proxyFilterObj = null;
+    this._proxyInflightUrls.clear();
+    this._proxyInflightHosts.clear();
+  },
+
+  _syncProxyFilter() {
+    const mode = this._acpProxyMode ? this._acpProxyMode() : "auto";
+    if (mode === "auto") this._unregisterProxyFilter();
+    else this._ensureProxyFilter();
+  },
+
+  async _withProxyScope(url, fn) {
+    const mode = this._acpProxyMode ? this._acpProxyMode() : "auto";
+    if (mode === "auto") return await fn();
+    this._ensureProxyFilter();
+    const spec = String(url || "");
+    let host = "";
+    try { host = new URL(spec).hostname.replace(/^\[|\]$/g, "").toLowerCase(); } catch (e) {}
+    if (spec) this._proxyInflightUrls.set(spec, (this._proxyInflightUrls.get(spec) || 0) + 1);
+    if (host) this._proxyInflightHosts.set(host, (this._proxyInflightHosts.get(host) || 0) + 1);
+    try {
+      return await fn();
+    } finally {
+      if (spec) {
+        const n = (this._proxyInflightUrls.get(spec) || 1) - 1;
+        if (n <= 0) this._proxyInflightUrls.delete(spec);
+        else this._proxyInflightUrls.set(spec, n);
+      }
+      if (host) {
+        const n = (this._proxyInflightHosts.get(host) || 1) - 1;
+        if (n <= 0) this._proxyInflightHosts.delete(host);
+        else this._proxyInflightHosts.set(host, n);
+      }
+    }
+  },
+
   // fetch with an idle timeout and one automatic retry on a *network* failure
   // (connection reset / empty reply — the transient errors we actually hit).
   // Additionally, a 429 (rate limit) or 503/529 (overloaded) RESPONSE — which
@@ -442,7 +660,8 @@ Object.assign(AIReader, {
         else { onExt = () => { try { ctrl.abort(); } catch (e) {} }; try { cfg.abortSignal.addEventListener("abort", onExt, { once: true }); } catch (e) {} }
       }
       try {
-        const resp = await fetch(url, ctrl ? Object.assign({}, opts, { signal: ctrl.signal }) : opts);
+        const fetchOpts = ctrl ? Object.assign({}, opts, { signal: ctrl.signal }) : opts;
+        const resp = await this._withProxyScope(url, () => fetch(url, fetchOpts));
         if (timer) clearTimeout(timer);
         if ((resp.status === 429 || resp.status === 503 || resp.status === 529) && rateAttempt < rateRetries) {
           try { if (onExt && cfg.abortSignal) cfg.abortSignal.removeEventListener("abort", onExt); } catch (e2) {}
@@ -471,6 +690,14 @@ Object.assign(AIReader, {
   },
 
   async callLLM(messages, cfg) {
+    if (this._isACP && this._isACP()) {
+      const res = await this.acpRunOneShot(messages, {
+        light: true,
+        abortSignal: cfg && cfg.abortSignal,
+        timeoutMs: cfg && cfg.timeoutMs,
+      });
+      return (res && res.text) || "";
+    }
     const fmt = this._fmt();
     const resp = await this._fetchLLM(this._endpointFor(fmt), { method: "POST", headers: this._headersFor(fmt), body: this._bodyFor(fmt, messages, false) }, cfg);
     const raw = await resp.text();
@@ -484,6 +711,15 @@ Object.assign(AIReader, {
 
   async callLLMStream(messages, onDelta, shouldStop, meta) {
     meta = meta || {};
+    if (this._isACP && this._isACP()) {
+      const res = await this.acpRunOneShot(messages, {
+        light: true,
+        onDelta: onDelta || (() => {}),
+        shouldStop: shouldStop || (() => false),
+        meta,
+      });
+      return (res && res.text) || "";
+    }
     const fmt = this._fmt();
     const ab = this._abortGuard(shouldStop); // Stop aborts even a stalled connection
     try {

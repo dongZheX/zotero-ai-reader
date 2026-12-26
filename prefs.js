@@ -1,3 +1,12 @@
+pref("extensions.zotero.aireader.backend", "http"); // "http" (direct API) | "acp" (local ACP agent)
+pref("extensions.zotero.aireader.acpAgentId", "agy");
+pref("extensions.zotero.aireader.acpAgents", "[]"); // JSON array of user-defined custom ACP agents
+pref("extensions.zotero.aireader.acpAgentPrefs", "{}"); // JSON map: agentId -> { model, thought_level, mode, configValues, commandOverride, argsOverride, env, trusted }
+pref("extensions.zotero.aireader.acpPermissionPolicy", "trust-first"); // trust-first | auto-safe | ask | auto-all
+pref("extensions.zotero.aireader.acpLightHelpers", true); // use lightArgs (e.g. skip default skills) for popup explain / translate / figure vision
+pref("extensions.zotero.aireader.proxyMode", "auto"); // auto (inherit shell/system/Zotero proxy) | manual | direct
+pref("extensions.zotero.aireader.proxyURL", ""); // manual proxy URL, e.g. http://127.0.0.1:7890 or socks5://127.0.0.1:7890
+pref("extensions.zotero.aireader.noProxy", "127.0.0.1,localhost,::1"); // extra hosts bypassing proxy (loopback is always enforced for local MCP)
 pref("extensions.zotero.aireader.apiFormat", "auto");
 pref("extensions.zotero.aireader.baseURL", "https://api.openai.com/v1");
 pref("extensions.zotero.aireader.apiKey", "");

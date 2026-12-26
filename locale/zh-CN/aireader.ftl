@@ -18,6 +18,12 @@ aireader-chat-send = 发送
 aireader-explain = 解释
 
 aireader-prefs-title = AI Reader
+aireader-prefs-backend = 后端模式
+aireader-prefs-acp-agent = 当前 ACP Agent
+aireader-prefs-acp-policy = 工具权限策略
+aireader-prefs-proxy-mode = 网络代理
+aireader-prefs-proxy-url = 代理地址
+aireader-prefs-no-proxy = 不走代理列表
 aireader-prefs-format = 接口格式
 aireader-prefs-baseurl = 接口地址 (Base URL)
 aireader-prefs-apikey = API 密钥
